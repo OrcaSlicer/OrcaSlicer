@@ -34,6 +34,7 @@
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/FilamentCompaction.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
@@ -3583,7 +3584,8 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     const bool automatic = is_auto_filament_map_mode(map_mode);
     // The printer's lanes fix the toolhead of their filaments, whatever the project's map says.
     const PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-    const bool lanes_fix_map = preset_bundle != nullptr && apply_lane_feeds(preset_bundle->printers.get_edited_preset().config, configured_map);
+    const bool lanes_fix_map = preset_bundle != nullptr && 
+        apply_lane_feeds(preset_bundle->printers.get_edited_preset().config, synced_toolheads(preset_bundle->project_config), configured_map);
     const bool automatic_map_resolved = lanes_fix_map || !automatic || !get_filament_maps().empty();
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
         const int extruder_id = bed_exclusion_extruder_for_filament(
@@ -3713,12 +3715,41 @@ std::vector<int> PartPlate::get_used_filaments()
 	return std::vector(used_extruders_set.begin(), used_extruders_set.end());
 }
 
+std::vector<int> PartPlate::get_device_filaments()
+{
+    std::set<int> filaments;
+    for (int tool : get_used_filaments())
+        filaments.insert(project_slot_of_tool(tool - 1) + 1);
+    return std::vector<int>(filaments.begin(), filaments.end());
+}
+
+int PartPlate::project_slot_of_tool(int tool) const
+{
+    return m_print != nullptr ? m_print->filament_compaction().project_slot_of_tool(tool) : tool;
+}
+
+int PartPlate::tool_of_filament(int filament) const
+{
+    if (filament < 0 || !plate_assigns_tools(wxGetApp().preset_bundle->printers.get_edited_preset().config))
+        return filament;
+    const int tool = m_print != nullptr ? m_print->filament_compaction().extruder_of_slot(filament) : filament;
+    if (tool >= 0)
+        return tool;
+    // Behind a changer the grouping chose the toolhead, and the last slice left it in the plate's map.
+    const std::vector<int> grouped = get_filament_maps();
+    return size_t(filament) < grouped.size() && grouped[filament] >= 1 ? grouped[filament] - 1 : filament;
+}
+
 bool PartPlate::check_filament_printable(const DynamicPrintConfig &config, wxString& error_message)
 {
     error_message.clear();
     FilamentMapMode mode = this->get_real_filament_map_mode(config);
     // only check printablity if we have explicit map result
     if (mode != fmmManual)
+        return true;
+
+    // Orca: filament_printable is a two-nozzle bitmask.
+    if (plate_assigns_tools(config))
         return true;
 
     std::vector<int> used_filaments = get_extruders(true);  // 1 base
@@ -8630,6 +8661,17 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 		PlateData* plate_data_item = new PlateData();
 		// TODO: write if needed
 		plate_data_item->filament_maps = m_plate_list[i]->get_filament_maps();
+		// Orca: a decoupled plate in automatic mode has no map of its own; publish the one it was
+		// sliced with, so the slice info names each filament's nozzle (FilamentCompaction). The CLI
+		// builds its plates through this list too, with no plater and no GUI app behind it.
+		if (plate_data_item->filament_maps.empty() && m_plater != nullptr && m_plate_list[i]->m_print != nullptr) {
+			const DynamicPrintConfig& printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+			if (decouples_filaments_from_tools(printer_config) || m_plate_list[i]->m_print->filament_compaction().plans_extruders()) {
+				const auto* nozzles = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
+				plate_data_item->filament_maps = m_plate_list[i]->m_print->filament_compaction().project_filament_map(
+					wxGetApp().preset_bundle->filament_presets.size(), nozzles == nullptr ? 0 : nozzles->size());
+			}
+		}
 		plate_data_item->locked = m_plate_list[i]->m_locked;
 		plate_data_item->plate_index = m_plate_list[i]->m_plate_index;
 		plate_data_item->plate_name  = m_plate_list[i]->get_plate_name();

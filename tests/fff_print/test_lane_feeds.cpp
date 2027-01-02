@@ -406,6 +406,21 @@ TEST_CASE("Print::validate checks lane_feeds", "[LaneFeeds]")
         CHECK_FALSE(print.validate().string.empty());
     }
 
+    SECTION("a synced filament past the end of the map prints from its toolhead where a changer takes the map") {
+        const bool changer = GENERATE(false, true);
+        DynamicPrintConfig config = lane_printer_config("1,1,2");
+        config.set_deserialize_strict("filament_synced_toolhead", "0,0,0,0,4");
+        if (changer)
+            config.set_deserialize_strict("device_changer", "afc");
+        Print print;
+        Model model;
+        init_box_on_filament(print, model, config, 5);
+
+        CHECK(print.validate().string.empty() == changer);
+        if (changer)
+            CHECK(print.get_filament_maps()[4] == 4);
+    }
+
     SECTION("an unused filament past the end of the map is accepted") {
         DynamicPrintConfig config = lane_printer_config("1,1,2");
         Print print;
@@ -430,7 +445,7 @@ TEST_CASE("Print::validate checks lane_feeds", "[LaneFeeds]")
         CHECK_FALSE(has_tool_count_warning(warnings));
     }
 
-    SECTION("the same filament warns about the tool count when there is no map") {
+    SECTION("the same filament is renumbered onto the tools when there is no map") {
         DynamicPrintConfig config = lane_printer_config("");
         Print print;
         Model model;
@@ -440,7 +455,7 @@ TEST_CASE("Print::validate checks lane_feeds", "[LaneFeeds]")
         const StringObjectException err = print.validate(&warnings);
         INFO(err.string);
         CHECK(err.string.empty());
-        CHECK(has_tool_count_warning(warnings));
+        CHECK_FALSE(has_tool_count_warning(warnings));
     }
 }
 

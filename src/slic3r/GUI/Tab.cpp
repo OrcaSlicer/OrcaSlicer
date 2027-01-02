@@ -111,6 +111,7 @@
 #include "Notebook.hpp"
 
 #include "Widgets/ComboBox.hpp"
+#include "FilamentInventoryStore.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/MultiNozzleSync.hpp"
 #include "Widgets/SwitchButton.hpp"
@@ -6694,6 +6695,7 @@ if (is_marlin_flavor)
                                     return create_lane_feeds_widget(parent, optgroup_wk);
                                 });
         optgroup->append_single_option_line("manual_filament_change", "printer_multimaterial_setup#manual-filament-change");
+        optgroup->append_single_option_line("filament_mapping_protocol", "printer_multimaterial_setup");
         optgroup->append_single_option_line("bed_temperature_formula", "printer_basic_information_advanced#bed-temperature-type");
 
         optgroup = page->new_optgroup(L("Wipe tower"), "param_tower");
@@ -8309,6 +8311,9 @@ bool Tab::select_preset(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
         const bool printer_switched = printer_tab && m_presets->get_selected_preset_name() != previous_preset_name;
+        // The toolheads are the previous printer's.
+        if (printer_switched)
+            m_preset_bundle->project_config.option<ConfigOptionInts>("filament_synced_toolhead", true)->values.clear();
         // Initialize the UI from the current preset.
         if (printer_tab) {
             static_cast<TabPrinter*>(this)->update_pages();
@@ -9198,6 +9203,9 @@ void Tab::delete_preset(Ops::Prompts prompts)
     // delete selected preset from printers and printer, if it's needed
     if (m_type == Preset::TYPE_PRINTER && !physical_printers.empty())
         physical_printers.delete_preset_from_printers(current_preset.name);
+    // The printer's cached slots are keyed by preset name; they go with the preset.
+    if (m_type == Preset::TYPE_PRINTER)
+        forget_printer_inventory(current_preset.name);
 
     // Select will handle of the preset dependencies, of saving & closing the depending profiles, and
     // finally of deleting the preset.

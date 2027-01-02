@@ -306,6 +306,7 @@ src/slic3r/GUI/CalibrationBuiltinsHelpers.cpp
 src/slic3r/GUI/CalibrationDeviceCalibrations.cpp
 src/slic3r/GUI/CalibrationPrinterCalibrations.cpp
 src/slic3r/GUI/CalibrationRegistry.cpp
+src/slic3r/GUI/DevicePrintOptionsDialog.cpp
 src/slic3r/GUI/PrintHostDialogs.cpp
 src/slic3r/GUI/Gizmos/GLGizmoMeshBoolean.cpp
 src/slic3r/GUI/NetworkTestDialog.cpp
@@ -333,6 +334,10 @@ src/slic3r/GUI/MultiMachine.cpp
 src/slic3r/GUI/FilamentMapDialog.cpp
 src/slic3r/GUI/FilamentGroupPopup.cpp
 src/slic3r/GUI/FilamentMapPanel.cpp
+src/slic3r/GUI/FilamentInventoryEditor.cpp
+src/slic3r/GUI/FilamentMapRowsView.cpp
+src/slic3r/GUI/FilamentMapRowsPanel.cpp
+src/slic3r/GUI/SlotGridPanel.cpp
 src/slic3r/Utils/Obico.cpp
 src/slic3r/Utils/SimplyPrint.cpp
 src/slic3r/Utils/Flashforge.cpp

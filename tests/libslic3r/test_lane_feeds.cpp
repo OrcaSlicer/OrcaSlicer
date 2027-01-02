@@ -170,6 +170,22 @@ TEST_CASE("apply_lane_feeds writes the filament map and selects the manual mode"
     }
 }
 
+TEST_CASE("A synced filament leaves its lane only where the printer is told which lane to load", "[LaneFeeds]")
+{
+    DynamicPrintConfig config = printer_config(4, "1,1,2,3,4");
+    // Filament 1 is in a lane of toolhead 4, and filament 7 past the last lane.
+    const std::vector<int> synced{4, 0, 0, 0, 0, 0, 2};
+    CHECK(planned_lane_toolheads(config, synced) == std::vector<int>{1, 1, 2, 3, 4});
+    config.set_key_value("device_changer", new ConfigOptionString("afc"));
+    CHECK(planned_lane_toolheads(config, {}) == std::vector<int>{1, 1, 2, 3, 4});
+    CHECK(planned_lane_toolheads(config, synced) == std::vector<int>{4, 1, 2, 3, 4, 0, 2});
+    CHECK(planned_lane_toolheads(config, {5}) == std::vector<int>{1, 1, 2, 3, 4});
+
+    std::vector<int> filament_map(7, 3);
+    REQUIRE(apply_lane_feeds(config, synced, filament_map));
+    CHECK(filament_map == std::vector<int>{4, 1, 2, 3, 4, 3, 2});
+}
+
 TEST_CASE("filaments_sharing_a_toolhead lists the filaments of each toolhead that has several", "[LaneFeeds]")
 {
     using FilamentsOfToolhead = std::map<int, std::vector<size_t>>;

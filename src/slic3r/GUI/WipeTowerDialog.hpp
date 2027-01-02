@@ -56,7 +56,8 @@ private:
 // 1-based toolhead whose volumes the table holds: a table per toolhead that feeds several filaments, as only those are
 // flushed into each other, or one of all filaments when no toolhead does. Empty on other printers, whose dialog has a
 // table of all filaments per nozzle.
-std::map<int, std::vector<size_t>> flush_tables_of_toolheads(const Slic3r::DynamicPrintConfig &printer_config, const std::vector<size_t> &physical_filaments);
+std::map<int, std::vector<size_t>> flush_tables_of_toolheads(const Slic3r::DynamicPrintConfig &printer_config, const std::vector<size_t> &physical_filaments,
+                                                             const std::vector<int> &synced_toolheads = {});
 // The flush_volumes_matrix with those tables, given in the order of table_filaments, written to the blocks of their own
 // toolheads and every other value as it was.
 std::vector<double> store_toolhead_flush_tables(std::vector<double> matrix, const std::vector<std::vector<double>> &tables,

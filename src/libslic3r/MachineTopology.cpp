@@ -431,15 +431,37 @@ bool apply_lane_feeds(DynamicPrintConfig &config)
     return true;
 }
 
-bool apply_lane_feeds(const ConfigBase &config, std::vector<int> &filament_map)
+std::vector<int> planned_lane_toolheads(const ConfigBase &printer_config, const std::vector<int> &synced)
 {
-    const std::vector<int> toolheads = configured_lane_feeds(config);
+    std::vector<int> toolheads = configured_lane_feeds(printer_config);
+    if (toolheads.empty() || !delivers_filament_map(printer_config))
+        return toolheads;
+    const int tool_count = int(printer_config.option<ConfigOptionFloats>("nozzle_diameter")->size());
+    for (size_t filament = 0; filament < synced.size(); ++filament) {
+        if (synced[filament] < 1 || synced[filament] > tool_count)
+            continue;
+        if (filament >= toolheads.size())
+            toolheads.resize(filament + 1, 0);
+        toolheads[filament] = synced[filament];
+    }
+    return toolheads;
+}
+
+bool apply_lane_feeds(const ConfigBase &printer_config, const std::vector<int> &synced, std::vector<int> &filament_map)
+{
+    const std::vector<int> toolheads = planned_lane_toolheads(printer_config, synced);
     if (toolheads.empty())
         return false;
 
     for (size_t slot = 0; slot < std::min(toolheads.size(), filament_map.size()); ++slot)
-        filament_map[slot] = toolheads[slot];
+        if (toolheads[slot] > 0)
+            filament_map[slot] = toolheads[slot];
     return true;
+}
+
+bool apply_lane_feeds(const ConfigBase &config, std::vector<int> &filament_map)
+{
+    return apply_lane_feeds(config, synced_toolheads(config), filament_map);
 }
 
 std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)

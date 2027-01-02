@@ -606,6 +606,8 @@ public:
     // Label of an AMS tray id. obj is the printer the tray belongs to, null if there is none: on a
     // direct-connected rack the rack's own feeds are labelled by the hotend they feed.
     wxString        transition_tridid(int trid_id, const MachineObject* obj) const;
+    // Orca: "T%d" for a toolchanger, else transition_tridid().
+    wxString        tray_display_label(int tray_id, bool is_toolchanger, const MachineObject* obj) const;
     void            ShowUserGuide();
     void            ShowDownNetPluginDlg();
     void            ShowUserLogin(bool show = true, const std::string& provider = ORCA_CLOUD_PROVIDER);

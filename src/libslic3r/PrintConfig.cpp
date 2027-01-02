@@ -8,6 +8,7 @@
 #include "Config.hpp"
 #include "Geometry.hpp"
 #include "FilamentMixer.hpp"
+#include "Machine.hpp"
 #include "MachineTopology.hpp"
 #include "MaterialType.hpp"
 #include "I18N.hpp"
@@ -35,6 +36,7 @@
 #include <boost/preprocessor/seq/for_each.hpp>
 #include <boost/preprocessor/tuple/to_seq.hpp>
 #include <cstdint>
+#include <algorithm>
 #include <set>
 #include <array>
 #include <optional>
@@ -179,6 +181,15 @@ std::vector<int> starting_filament_map(const PrintConfig& config)
 
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools)
 {
+    // Orca: a mixed filament's own column sits past the nozzles and would fall back to nozzle 1. It
+    // prints through its components' nozzles, which Print::validate requires to be of one diameter,
+    // so its diameter is its first component's.
+    if (filament_id >= 1 && size_t(filament_id - 1) < config.filament_is_mixed.size() && config.filament_is_mixed.values[filament_id - 1] &&
+        size_t(filament_id - 1) < config.filament_mixed_components.size()) {
+        for (unsigned int component : parse_mixed_components(config.filament_mixed_components.values[filament_id - 1]))
+            if (component >= 1 && (size_t(component - 1) >= config.filament_is_mixed.size() || !config.filament_is_mixed.values[component - 1]))
+                return nozzle_diameter_for_filament(config, int(component), assigns_tools);
+    }
     // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins. The map is only filled
     // in that mode; an empty or multi-valued ("0.4;0.6") entry means not chosen.
     if (filament_id >= 1) {
@@ -297,6 +308,142 @@ std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vecto
     for (auto it = filaments_of_toolhead.begin(); it != filaments_of_toolhead.end();)
         it = it->second.size() < 2 ? filaments_of_toolhead.erase(it) : std::next(it);
     return filaments_of_toolhead;
+}
+
+bool decouples_filaments_from_tools(const ConfigBase& printer_config, bool filament_map_assigns_tools)
+{
+    const ConfigOptionFloats* nozzle_diameter = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (nozzle_diameter == nullptr || nozzle_diameter->size() < 2 || filament_map_assigns_tools)
+        return false;
+    const ConfigOption* semm = printer_config.option("single_extruder_multi_material");
+    return semm == nullptr || !semm->getBool();
+}
+
+bool printer_has_viewable_filaments(const ConfigBase& printer_config, const std::string& reported_changer)
+{
+    return decouples_filaments_from_tools(printer_config, false) || !reported_changer.empty();
+}
+
+FilamentMappingProtocol filament_mapping_protocol_of(const ConfigBase& printer_config)
+{
+    const ConfigOption* opt = printer_config.option("filament_mapping_protocol");
+    return opt == nullptr ? FilamentMappingProtocol::fmpNone : (FilamentMappingProtocol) opt->getInt();
+}
+
+std::string reported_changer_of(const ConfigBase& printer_config)
+{
+    const auto* opt = printer_config.option<ConfigOptionString>("device_changer");
+    return opt != nullptr ? opt->value : std::string();
+}
+
+bool seed_printer_from_report(DynamicPrintConfig& printer_config, const std::string& reported_changer, int reported_tool_count)
+{
+    bool changed = false;
+    if (reported_changer_of(printer_config) != reported_changer) {
+        printer_config.set_key_value("device_changer", new ConfigOptionString(reported_changer));
+        changed = true;
+    }
+    const auto* tool_count = printer_config.option<ConfigOptionInt>("device_tool_count");
+    if (reported_tool_count > 0 && (tool_count == nullptr || tool_count->value != reported_tool_count)) {
+        printer_config.set_key_value("device_tool_count", new ConfigOptionInt(reported_tool_count));
+        changed = true;
+    }
+    return changed;
+}
+
+std::vector<int> synced_toolheads(const ConfigBase& config)
+{
+    const auto* toolheads = config.option<ConfigOptionInts>("filament_synced_toolhead");
+    return toolheads != nullptr ? toolheads->values : std::vector<int>();
+}
+
+bool delivers_filament_map(const ConfigBase& printer_config)
+{
+    return filament_mapping_protocol_of(printer_config) == FilamentMappingProtocol::fmpSnapmaker || !reported_changer_of(printer_config).empty();
+}
+
+bool takes_filament_mapping(const ConfigBase& printer_config)
+{
+    const auto* lane_feeds = printer_config.option<ConfigOptionString>("lane_feeds");
+    if (lane_feeds != nullptr && lane_feeds->value.find_first_not_of(" \t\r\n") != std::string::npos)
+        return false;
+    return decouples_filaments_from_tools(printer_config, false) && delivers_filament_map(printer_config);
+}
+
+size_t filament_namespace_size(const ConfigBase& printer_config, size_t nozzle_count)
+{
+    if (!takes_filament_mapping(printer_config))
+        return nozzle_count;
+    if (const auto* reported = printer_config.option<ConfigOptionInt>("device_tool_count"); reported != nullptr && reported->value > 0)
+        return size_t(reported->value);
+    // The U1's extruder_map_table has 32 entries.
+    return filament_mapping_protocol_of(printer_config) == FilamentMappingProtocol::fmpSnapmaker ? 32 : size_t(MAXIMUM_EXTRUDER_NUMBER);
+}
+
+size_t filament_capacity(const ConfigBase& printer_config, size_t nozzle_count)
+{
+    return reported_changer_of(printer_config).empty() ? nozzle_count : filament_namespace_size(printer_config, nozzle_count);
+}
+
+static bool is_bambu_printer_model(const ConfigBase& printer_config)
+{
+    const ConfigOptionString* model = printer_config.option<ConfigOptionString>("printer_model");
+    return model != nullptr && boost::algorithm::starts_with(model->value, "Bambu Lab");
+}
+
+bool syncs_printer_slots(const DynamicPrintConfig& printer_config)
+{
+    return !is_bambu_printer_model(printer_config) && printer_has_viewable_filaments(printer_config, reported_changer_of(printer_config));
+}
+
+bool decouples_filaments_from_tools(const DynamicPrintConfig& printer_config)
+{
+    const bool bambu = is_bambu_printer_model(printer_config);
+    return decouples_filaments_from_tools(printer_config, filament_map_assigns_tools(printer_config, Machine::from_bambu_flag(bambu).groups_filaments_onto_nozzles(), takes_filament_mapping(printer_config)));
+}
+
+bool plate_assigns_tools(const DynamicPrintConfig& printer_config)
+{
+    return decouples_filaments_from_tools(printer_config) || takes_filament_mapping(printer_config);
+}
+
+static std::vector<int> non_bbl_identity_filament_extruder_map(const ConfigBase& config, size_t filament_count)
+{
+    const ConfigOptionFloats* nozzle_diameter    = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const ConfigOptionInt*    master_extruder_id = config.option<ConfigOptionInt>("master_extruder_id");
+    std::vector<int> map(filament_count, master_extruder_id ? std::max(1, master_extruder_id->value) : 1);
+    for (size_t i = 0; nozzle_diameter && i < filament_count && i < nozzle_diameter->size(); ++i)
+        map[i] = int(i) + 1;
+    return map;
+}
+
+void set_filament_maps(DynamicPrintConfig& config, const std::vector<int>& extruder_of_filament, FilamentMapMode map_mode)
+{
+    const ConfigOptionEnumsGeneric* nozzle_volume_types = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    ConfigOptionInts* map  = config.option<ConfigOptionInts>("filament_map");
+    ConfigOptionInts* vmap = config.option<ConfigOptionInts>("filament_volume_map");
+    ConfigOptionInts* nmap = config.option<ConfigOptionInts>("filament_nozzle_map");
+    for (ConfigOptionInts* opt : {map, vmap, nmap})
+        if (opt != nullptr && !extruder_of_filament.empty())
+            opt->values.resize(extruder_of_filament.size());
+    for (size_t i = 0; i < extruder_of_filament.size(); ++i) {
+        const size_t extruder = (size_t) extruder_of_filament[i] - 1;
+        if (map)
+            map->values[i] = int(extruder) + 1;
+        if (vmap)
+            vmap->values[i] = (nozzle_volume_types && extruder < nozzle_volume_types->size()) ? nozzle_volume_types->values[extruder] : (int) nvtStandard;
+        if (nmap)
+            nmap->values[i] = int(extruder);
+    }
+    if (auto* mode = config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode"))
+        mode->value = map_mode;
+}
+
+void apply_identity_filament_maps(DynamicPrintConfig& config)
+{
+    const ConfigOptionStrings* colours = config.option<ConfigOptionStrings>("filament_colour");
+    // Not fmmDefault: it is a GUI-only sentinel with no serialization entry.
+    set_filament_maps(config, non_bbl_identity_filament_extruder_map(config, colours ? colours->size() : 0), FilamentMapMode::fmmAutoForFlush);
 }
 
 // Orca: input shaping values types by flavor
@@ -436,6 +583,12 @@ static t_config_enum_values s_keys_map_WipeTowerType {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(WipeTowerType)
 
+static t_config_enum_values s_keys_map_FilamentMappingProtocol {
+    { "none",       int(FilamentMappingProtocol::fmpNone) },
+    { "snapmaker",  int(FilamentMappingProtocol::fmpSnapmaker) },
+    { "wondermaker", int(FilamentMappingProtocol::fmpWonderMaker) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FilamentMappingProtocol)
 
 static t_config_enum_values s_keys_map_FuzzySkinMode {
     { "displacement",   int(FuzzySkinMode::Displacement) },
@@ -7450,6 +7603,13 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = "Physical nozzle counts per extruder, keyed by nozzle volume type.";
     def->set_default_value(new ConfigOptionStrings { });
 
+    def = this->add("filament_synced_toolhead", coInts);
+    def->label = "Toolhead of each filament at the last sync";
+    def->tooltip = "The toolhead whose printer slot each filament was matched to when the filaments were last synced "
+                     "with the printer, starting from 1. 0 means the filament was not matched. Written by the sync, not by hand.";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInts());
+
     // Multi nozzle diameter mode (H3C rack with mixed nozzle sizes). Ported from BambuStudio.
     def = this->add("filament_diameter_map", coStrings);
     def->label = "Filament selected nozzle diameters";
@@ -8328,6 +8488,38 @@ void PrintConfigDef::init_fff_params()
                     "This is useful for manual multi-material printing, where we use M600/PAUSE to trigger the manual filament change action.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("filament_mapping_protocol", coEnum);
+    def->label = L("Filament mapping protocol");
+    def->tooltip = L("The printer's native filament-to-tool mapping protocol. When set, OrcaSlicer "
+                     "names each project filament by its own number in the G-code and sends the mapping "
+                     "to the printer at print time. This must match what the printer's firmware "
+                     "actually implements; the vendor profile normally sets this.");
+    def->enum_keys_map = &ConfigOptionEnum<FilamentMappingProtocol>::get_enum_values();
+    def->enum_values.emplace_back("none");
+    def->enum_values.emplace_back("snapmaker");
+    def->enum_values.emplace_back("wondermaker");
+    def->enum_labels.emplace_back(L("None"));
+    def->enum_labels.emplace_back(L("Snapmaker"));
+    def->enum_labels.emplace_back(L("WonderMaker"));
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionEnum<FilamentMappingProtocol>(FilamentMappingProtocol::fmpNone));
+
+    // Orca: written by the materials sync (highest registered T<n> + 1), not by the user.
+    def = this->add("device_tool_count", coInt);
+    def->label = L("Logical tools reported by the printer");
+    def->tooltip = L("How many logical tools (T0..Tn) the printer's firmware registers, as read from the printer "
+                     "by the materials sync. 0 until the printer has been synced. Bounds how many filaments one "
+                     "plate may address; the printer is re-read before every print.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("device_changer", coString);
+    def->label = L("Filament changer reported by the printer");
+    def->tooltip = L("The Klipper filament changer the materials sync found on the printer (AFC, Happy Hare). "
+                     "Written by the sync, not by hand; it chooses how the filament map is sent at print time.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionString(""));
 
     def = this->add("wipe_tower_type", coEnum);
     def->label = L("Wipe tower type");

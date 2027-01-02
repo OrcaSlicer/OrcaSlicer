@@ -37,6 +37,11 @@
 #include "BackgroundSlicingProcess.hpp"   // complete type for background_process().get_current_gcode_result()
 #include "DeviceCore/DevStorage.h"
 #include "format.hpp"
+#include "ActivePrinterSession.hpp"
+#include "FilamentMapRowsView.hpp"        // collect_device_map_table_for_send (device-owned mapping)
+#include "FilamentInventoryStore.hpp"
+#include "SlotGridPanel.hpp"
+#include "libslic3r/PrintConfig.hpp"      // FilamentMappingProtocol
 
 #include <wx/event.h>
 #include <string>
@@ -1100,6 +1105,11 @@ void SelectMachineDialog::finish_mode()
 
 void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &result)
 {
+    // Orca: BBL machines never report IsAllToolchanger(), so this is inert for them.
+    DeviceManager* dev_toolchanger = wxGetApp().getDeviceManager();
+    MachineObject* obj_toolchanger = dev_toolchanger ? dev_toolchanger->get_selected_machine() : nullptr;
+    const bool     is_toolchanger  = obj_toolchanger && obj_toolchanger->GetFilaSystem()->IsAllToolchanger();
+
     // A rack / filament-switcher printer grows its filament cards to show the mapped-nozzle row.
     // Reflow the grid so the taller cards aren't clipped; no-op for printers that never show it.
     auto relayout_nozzle_cards = [this]() {
@@ -1144,7 +1154,7 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
                 wxColour ams_col;
 
                 if (f->tray_id >= 0) {
-                    ams_id = wxGetApp().transition_tridid(f->tray_id, label_obj);
+                    ams_id = wxGetApp().tray_display_label(f->tray_id, is_toolchanger, label_obj);
                 } else {
                     ams_id = "-";
                 }
@@ -1186,10 +1196,25 @@ void print_ams_mapping_result(std::vector<FilamentInfo>& result)
     }
 }
 
+std::vector<int> SelectMachineDialog::planned_toolheads(MachineObject *obj_) const
+{
+    if (m_print_type != PrintFromType::FROM_NORMAL || !obj_ || !obj_->GetFilaSystem() || !obj_->GetFilaSystem()->IsAllToolchanger())
+        return {};
+    PartPlate   *plate = m_plater->get_partplate_list().get_curr_plate();
+    const Print *print = plate != nullptr ? plate->fff_print() : nullptr;
+    return print != nullptr ? print->planned_toolheads() : std::vector<int>();
+}
+
 bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
 {
     if (!obj_) return false;
     if (!obj_->HasAms()) { use_ams = false;} /*STUDIO-11971*/
+    // The slot picker and the check at send read the stored inventory; match from the same report.
+    if (m_print_type == PrintFromType::FROM_NORMAL && obj_ == active_printer_session().live_machine() && obj_->GetFilaSystem() &&
+        obj_->GetFilaSystem()->IsAllToolchanger()) {
+        FilamentInventories store;
+        sync_filament_inventory_from_printer(store, load_active_printer_inventory(store), /*fetch=*/false);
+    }
     obj_->get_ams_colors(m_cur_colors_in_thumbnail);
     // try color and type mapping
 
@@ -1287,7 +1312,8 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
             map_opt[1] = false;
             map_opt[3] = true;
         }
-        filament_result = DevMappingUtil::ams_filament_mapping(obj_, m_filaments, m_ams_mapping_result, map_opt);
+        // A toolchanger's slot has to feed the toolhead the plate is sliced for.
+        filament_result = DevMappingUtil::ams_filament_mapping(obj_, m_filaments, m_ams_mapping_result, map_opt, {}, false, planned_toolheads(obj_));
         //auto_supply_with_ext(obj_->vt_slot);
     }
 
@@ -2822,6 +2848,8 @@ void SelectMachineDialog::on_cancel(wxCloseEvent &event)
 {
     if (m_mapping_popup.IsShown())
         m_mapping_popup.Dismiss();
+    if (m_slot_picker != nullptr && m_slot_picker->IsShown())
+        m_slot_picker->Dismiss();
 
     if (m_timelapse_check_timer)
         m_timelapse_check_timer->Stop();
@@ -3832,6 +3860,8 @@ void SelectMachineDialog::on_send_print()
 
     if (m_mapping_popup.IsShown())
         m_mapping_popup.Dismiss();
+    if (m_slot_picker != nullptr && m_slot_picker->IsShown())
+        m_slot_picker->Dismiss();
 
     if (m_print_type == PrintFromType::FROM_NORMAL && m_is_in_sending_mode)
         return;
@@ -3890,6 +3920,57 @@ void SelectMachineDialog::on_send_print()
     std::string ams_mapping_info;
 
     get_ams_mapping_result(ams_mapping_array,ams_mapping_array2, ams_mapping_info);
+
+    // Device-owned mapping: the agent takes the map before the print starts. A toolchanger's map is
+    // the slot picked for each filament; any other printer is asked before export/upload starts.
+    // Only FROM_NORMAL guarantees the edited preset matches the target printer.
+    std::vector<int> device_map_table;
+    const NetworkAgent* print_agent = wxGetApp().getAgent();
+    if (m_print_type == PrintFromType::FROM_NORMAL && print_agent != nullptr && print_agent->supports_print_time_mapping()) {
+        PartPlate*       part_plate      = m_plater->get_partplate_list().get_plate(m_print_plate_idx);
+        std::vector<int> plate_filaments = part_plate ? part_plate->get_device_filaments() : std::vector<int>();
+        if (obj_->GetFilaSystem() && obj_->GetFilaSystem()->IsAllToolchanger() && obj_ == active_printer_session().live_machine()) {
+            device_map_table.assign(wxGetApp().preset_bundle->filament_presets.size(), 0);
+            for (const FilamentInfo& f : m_ams_mapping_result)
+                if (f.id >= 0 && size_t(f.id) < device_map_table.size() && f.tray_id >= 0)
+                    device_map_table[f.id] = f.tray_id + 1;
+            const bool all_picked = std::all_of(plate_filaments.begin(), plate_filaments.end(), [&](int filament) {
+                return filament >= 1 && size_t(filament) <= device_map_table.size() && device_map_table[filament - 1] > 0;
+            });
+            if (!all_picked) {
+                m_status_bar->set_status_text(_L("Pick a printer slot for every filament on this plate."));
+                return;
+            }
+            // A fresh report: spools may have moved, or lanes been rewired, since the slots were picked.
+            FilamentInventories     store;
+            FilamentInventory      &inventory = load_active_printer_inventory(store);
+            const FilamentInventory picked_from = inventory;
+            sync_filament_inventory_from_printer(store, inventory);
+            const std::vector<int> planned = part_plate->fff_print() ? part_plate->fff_print()->planned_toolheads() : std::vector<int>();
+            for (int filament : plate_filaments) {
+                const size_t slot = size_t(device_map_table[filament - 1] - 1);
+                const bool   same_spool = slot < inventory.slots.size() && slot < picked_from.slots.size() &&
+                                        inventory.slots[slot].type == picked_from.slots[slot].type && inventory.slots[slot].color == picked_from.slots[slot].color;
+                if (!same_spool || !slot_feeds_planned_toolhead(inventory.slots[slot], filament, planned)) {
+                    m_status_bar->set_status_text(printer_filaments_changed_message());
+                    return;
+                }
+            }
+        } else {
+            auto picked = collect_device_map_table_for_send(this, plate_filaments,
+                                                            part_plate && part_plate->fff_print() ? part_plate->fff_print()->planned_toolheads() : std::vector<int>(),
+                                                            _L("Map filaments to tools"));
+            if (!picked.has_value()) {
+                BOOST_LOG_TRIVIAL(info) << "print_job: filament map dialog canceled for send";
+                m_status_bar->set_status_text(task_canceled_text);
+                return;
+            }
+            device_map_table = *picked;
+        }
+        // The printer maps the g-code's tool numbers, which differ from project filaments under compaction.
+        if (const Print* sliced_print = part_plate ? part_plate->fff_print() : nullptr)
+            device_map_table = device_wire_filament_map(sliced_print->filament_compaction(), plate_filaments, device_map_table);
+    }
 
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         result = m_plater->send_gcode(m_print_plate_idx, [this](int export_stage, int current, int total, bool& cancel) {
@@ -3973,6 +4054,7 @@ void SelectMachineDialog::on_send_print()
     m_print_job->task_ams_mapping      = ams_mapping_array;
     m_print_job->task_ams_mapping2     = ams_mapping_array2;
     m_print_job->task_ams_mapping_info = ams_mapping_info;
+    m_print_job->task_device_map_table = device_map_table;
     // Print-dispatch nozzle mapping (H2C hotend rack): attach ONLY when a mapping result exists.
     // For every non-rack printer (X1/P1/A1/H2S/H2D) the mapping json is empty, so task_nozzle_mapping
     // stays absent and the print payload is unchanged.
@@ -6112,6 +6194,19 @@ void SelectMachineDialog::reset_and_sync_ams_list()
             DeviceManager *dev_manager = Slic3r::GUI::wxGetApp().getDeviceManager();
             if (!dev_manager) return;
             MachineObject *obj_ = dev_manager->get_selected_machine();
+            // Orca: toolchangers pick from the slot grid, as in the sync dialog; other machines keep
+            // the AMS popup.
+            if (obj_ && obj_->get_dev_id() == m_printer_last_select && obj_->GetFilaSystem() &&
+                obj_->GetFilaSystem()->IsAllToolchanger() && obj_ == active_printer_session().live_machine()) {
+                if (!m_slot_picker)
+                    m_slot_picker = new SlotPickPopup(this);
+                int current_slot = -1;
+                for (const FilamentInfo &f : m_ams_mapping_result)
+                    if (f.id == extruder)
+                        current_slot = f.tray_id;
+                m_slot_picker->PopupForFilament(this, item, extruder, current_slot, planned_toolheads(obj_));
+                return;
+            }
             m_mapping_popup.set_show_type(get_filament_mapping_show_type(obj_, extruder));
             if (obj_) {
                 if (m_mapping_popup.IsShown()) return;

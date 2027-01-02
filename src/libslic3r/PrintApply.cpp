@@ -3,6 +3,7 @@
 #include "Geometry.hpp"
 #include "CustomGCode.hpp"
 #include "Config.hpp"
+#include "FilamentCompaction.hpp"
 #include "Model.hpp"
 #include "Point.hpp"
 #include "Polygon.hpp"
@@ -27,6 +28,7 @@
 #include <utility>
 #include <vector>
 #include <cstddef>
+#include <optional>
 #include <initializer_list>
 #include <iterator>
 #include <set>
@@ -1280,6 +1282,91 @@ static PrintObjectRegions* generate_print_object_regions(
     return out.release();
 }
 
+std::vector<unsigned int> ModelFilaments::all() const
+{
+    std::vector<unsigned int> out;
+    for (const std::vector<unsigned int>* tier : { &parts, &features, &wipe_tower, &tool_changes, &support })
+        out.insert(out.end(), tier->begin(), tier->end());
+    sort_remove_duplicates(out);
+    return out;
+}
+
+ModelFilaments Print::collect_model_filaments(const Model &model, const PrintConfig &print_config,
+                                              const PrintObjectConfig &default_object_config,
+                                              const PrintRegionConfig &default_region_config,
+                                              size_t num_extruders, std::vector<int> &variant_index,
+                                              FeatureGate gate, bool with_wipe_tower)
+{
+    ModelFilaments out;
+
+    // The brim gate is Print-wide (any object's brim prints every outer wall), so resolve all first.
+    std::vector<std::pair<const ModelObject*, PrintObjectConfig>> printable;
+    bool has_brim = false;
+    for (const ModelObject *model_object : model.objects) {
+        if (std::none_of(model_object->instances.begin(), model_object->instances.end(), [](const ModelInstance *mi) { return mi->is_printable(); }))
+            continue;
+        PrintObjectConfig object_config = PrintObject::object_config_from_model_object(default_object_config, *model_object, num_extruders, variant_index);
+        has_brim |= PrintObject::has_brim(object_config, *model_object);
+        printable.emplace_back(model_object, std::move(object_config));
+    }
+
+    const auto append_features = [&](const PrintRegionConfig &config) {
+        if (gate == FeatureGate::Printed) {
+            PrintRegion::collect_object_printing_extruders(print_config, config, has_brim, out.features);
+            return;
+        }
+        for (int id : { config.outer_wall_filament_id.value, config.inner_wall_filament_id.value, config.sparse_infill_filament_id.value,
+                        config.internal_solid_filament_id.value, config.top_surface_filament_id.value, config.bottom_surface_filament_id.value }) {
+            const unsigned int i = (unsigned int)std::max(0, id - 1);
+            out.features.emplace_back(i >= num_extruders ? 0 : i);
+        }
+    };
+    for (const auto &[model_object, object_config] : printable) {
+        if (PrintObject::has_support_material(object_config))
+            append_support_extruders(object_config, (unsigned int)num_extruders, out.support);
+        if (gate == FeatureGate::AllConfigured && append_painted_everywhere_extruders(object_config, *model_object, out.parts))
+            continue;
+        std::vector<const ModelVolume*> modifiers;
+        std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_region_modifier(); });
+        for (const ModelVolume *part : model_object->volumes) {
+            if (! part->is_model_part())
+                continue;
+            std::vector<PrintRegionConfig> parents { region_config_from_model_volume(default_region_config, nullptr, *part, num_extruders, variant_index) };
+            for (const auto &[range, range_config] : model_object->layer_config_ranges)
+                parents.emplace_back(region_config_from_model_volume(default_region_config, &range_config.get(), *part, num_extruders, variant_index));
+            for (const PrintRegionConfig &parent : parents) {
+                append_features(parent);
+                for (const ModelVolume *modifier : modifiers)
+                    append_features(region_config_from_model_volume(parent, nullptr, *modifier, num_extruders, variant_index));
+            }
+        }
+        append_model_object_extruders(*model_object, out.parts);
+    }
+    append_tool_change_extruders(model, num_extruders, out.tool_changes);
+
+    for (std::vector<unsigned int>* tier : { &out.parts, &out.features, &out.tool_changes, &out.support })
+        sort_remove_duplicates(*tier);
+    if (with_wipe_tower) {
+        std::vector<unsigned int> used = out.all();
+        const size_t              before = used.size();
+        append_wipe_tower_extruder(print_config, used);
+        out.wipe_tower.assign(used.begin() + before, used.end());
+    }
+    return out;
+}
+
+ModelFilaments Print::collect_model_filaments(const Model &model, const DynamicPrintConfig &full_config, FeatureGate gate,
+                                              bool with_wipe_tower)
+{
+    PrintConfig       print_config;    print_config.apply(full_config, true);
+    PrintObjectConfig object_defaults; object_defaults.apply(full_config, true);
+    PrintRegionConfig region_defaults; region_defaults.apply(full_config, true);
+    // Filament ids and feature gates are not variant options.
+    std::vector<int>  no_variant;
+    return collect_model_filaments(model, print_config, object_defaults, region_defaults, print_config.filament_diameter.size(),
+                                   no_variant, gate, with_wipe_tower);
+}
+
 // Orca: The shrinkage compensation is baked into the PrintObject transformations, so it has to be known before apply()
 // creates them. Derive it from the filaments the new model prints with instead of from the existing PrintObjects and
 // their regions, which do not exist yet on the first apply(). Every feature filament of every part, height range and
@@ -1307,46 +1394,16 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         return;
     }
 
-    std::vector<unsigned int> extruders;
-    const auto append_feature_extruders = [num_extruders, &extruders](const PrintRegionConfig &config) {
-        for (int id : { config.outer_wall_filament_id.value, config.inner_wall_filament_id.value, config.sparse_infill_filament_id.value,
-                        config.internal_solid_filament_id.value, config.top_surface_filament_id.value, config.bottom_surface_filament_id.value }) {
-            const unsigned int i = (unsigned int)std::max(0, id - 1);
-            extruders.emplace_back(i >= num_extruders ? 0 : i);
-        }
-    };
-    for (const ModelObject *model_object : m_model.objects) {
-        if (std::none_of(model_object->instances.begin(), model_object->instances.end(), [](const ModelInstance *mi) { return mi->is_printable(); }))
-            continue;
-        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
-        if (PrintObject::has_support_material(object_config))
-            append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
-        if (append_painted_everywhere_extruders(object_config, *model_object, extruders))
-            continue;
-        std::vector<const ModelVolume*> modifiers;
-        std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_region_modifier(); });
-        for (const ModelVolume *part : model_object->volumes) {
-            if (! part->is_model_part())
-                continue;
-            std::vector<PrintRegionConfig> parents { region_config_from_model_volume(m_default_region_config, nullptr, *part, num_extruders, variant_index) };
-            for (const auto &[range, range_config] : model_object->layer_config_ranges)
-                parents.emplace_back(region_config_from_model_volume(m_default_region_config, &range_config.get(), *part, num_extruders, variant_index));
-            for (const PrintRegionConfig &parent : parents) {
-                append_feature_extruders(parent);
-                for (const ModelVolume *modifier : modifiers)
-                    append_feature_extruders(region_config_from_model_volume(parent, nullptr, *modifier, num_extruders, variant_index));
-            }
-        }
-        append_model_object_extruders(*model_object, extruders);
-    }
-    this->append_tool_change_extruders(extruders);
+    std::vector<unsigned int> extruders = collect_model_filaments(m_model, m_config, m_default_object_config, m_default_region_config,
+                                                                  num_extruders, variant_index, FeatureGate::AllConfigured,
+                                                                  /*with_wipe_tower=*/false).all();
     // A mixed slot prints with its physical components.
     const auto expand_and_sort = [this, &extruders]() {
         extruders = expand_mixed_filaments(extruders, m_config.filament_is_mixed.values, m_config.filament_mixed_components.values);
     };
     expand_and_sort();
     // The wipe tower filament may also be flushed into the objects.
-    this->append_wipe_tower_extruder(extruders);
+    append_wipe_tower_extruder(m_config, extruders);
     expand_and_sort();
 
     m_same_shrinkage_compensations = ! extruders.empty() &&
@@ -1356,11 +1413,58 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         set_compensation(extruders.front());
 }
 
-Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_config, bool extruder_applied)
+Print::ApplyStatus Print::apply(const Model &model_in, DynamicPrintConfig new_full_config, bool extruder_applied)
 {
 #ifdef _DEBUG
-    check_model_ids_validity(model);
+    check_model_ids_validity(model_in);
 #endif /* _DEBUG */
+
+    // Orca: renumber filaments to tools (FilamentCompaction.hpp) before normalization and variant
+    // expansion, which size themselves from the filament count.
+    const size_t nozzle_count = new_full_config.option<ConfigOptionFloats>("nozzle_diameter", true)->values.size();
+    // process() reads the compaction and writes the renumber hint on the slicing thread.
+    std::unique_lock<std::mutex> compaction_lock(this->state_mutex());
+    const std::vector<int> previous_slot_of_tool     = std::move(m_filament_compaction.slot_of_tool);
+    const std::vector<int> previous_extruder_of_tool = std::move(m_filament_compaction.extruder_of_tool);
+    m_filament_compaction = FilamentCompaction();
+    // Decided as below, after the report a printer sent since the last apply() is taken.
+    const std::optional<ReportedCapabilities> &report = m_reported_capabilities_pending ? m_pending_reported_capabilities : m_reported_capabilities;
+    PrintConfig printer_config;
+    printer_config.apply(new_full_config, true);
+    // The settings say it too, so a slice with no printer connected is the same. A report that lists the
+    // lanes says how many filaments each toolhead holds, so it decides instead.
+    const bool   config_takes_mapping = Slic3r::takes_filament_mapping(new_full_config) && !(report && !report->material_units.empty());
+    const bool   takes_mapping        = config_takes_mapping || (report && report->takes_filament_mapping);
+    const size_t tool_count           = filament_namespace_size(new_full_config, nozzle_count);
+    const bool   decouples            = decouples_filaments_from_tools(
+        new_full_config, Slic3r::filament_map_assigns_tools(describe_topology(printer_config, new_full_config, report ? &*report : nullptr),
+                                                            m_machine.groups_filaments_onto_nozzles(), takes_mapping));
+    m_filament_assignment_error.clear();
+    if (decouples || config_takes_mapping) {
+        const ModelFilaments filaments = collect_model_filaments(model_in, new_full_config, FeatureGate::Printed, /*with_wipe_tower=*/true);
+        try {
+            m_filament_compaction = build_filament_compaction(filaments, m_filament_renumber_hint, new_full_config, tool_count);
+        } catch (const DuplicateToolAssignment& error) {
+            // apply() must not throw; number the plate automatically and let validate() refuse it.
+            m_filament_assignment_error = error.what();
+            DynamicPrintConfig automatic = new_full_config;
+            automatic.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = FilamentMapMode::fmmAutoForFlush;
+            automatic.erase("filament_synced_toolhead");
+            m_filament_compaction = build_filament_compaction(filaments, m_filament_renumber_hint, automatic, tool_count);
+        }
+    }
+    compaction_lock.unlock();
+    const bool compacting = !m_filament_compaction.slot_of_tool.empty();
+    // The numbering can change with no edit to the source, which mirrored timestamps can't show.
+    const bool compaction_changed = m_filament_compaction.slot_of_tool != previous_slot_of_tool ||
+                                    m_filament_compaction.extruder_of_tool != previous_extruder_of_tool;
+    m_one_filament_per_extruder = m_filament_compaction.one_filament_per_extruder();
+    if (compacting) {
+        m_compacted_model = model_in;
+        apply_filament_compaction(m_compacted_model, model_in, m_filament_compaction);
+        apply_filament_compaction(new_full_config, m_filament_compaction);
+    }
+    const Model &model = compacting ? m_compacted_model : model_in;
 
     //BBS: add more logs
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter")%__LINE__;
@@ -1400,6 +1504,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
     //new_full_config.normalize_fdm(used_filaments);
     new_full_config.normalize_fdm_1();
+    if (compacting && !config_takes_mapping)
+        apply_identity_filament_maps(new_full_config);
+    set_planned_filament_map(new_full_config, m_filament_compaction);
     // Orca: used_filaments and objects() still describe the previous model. The check after the
     // region update normalizes this copy again by the current ones.
     DynamicPrintConfig unnormalized_config = new_full_config;
@@ -1740,10 +1847,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             device_state_changed = true;
             m_reported_capabilities = std::move(m_pending_reported_capabilities);
             m_reports_capabilities  = m_reported_capabilities.has_value();
-            m_takes_filament_mapping = m_reported_capabilities && m_reported_capabilities->takes_filament_mapping;
         }
         m_reported_capabilities_pending = false;
     }
+    m_takes_filament_mapping = takes_mapping;
+    m_settings_take_mapping  = config_takes_mapping;
     if (device_state_changed) {
         // Both steps are attempted on purpose, and the status escalates only when one was actually
         // taken back, so a print that is already invalid stays UNCHANGED.
@@ -1948,7 +2056,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         // Only volume IDs, volume types, transformation matrices and their order are checked, configuration and other parameters are NOT checked.
         bool solid_or_modifier_differ   = model_volume_list_changed(model_object, model_object_new, solid_or_modifier_types) ||
                                           model_mmu_segmentation_data_changed(model_object, model_object_new) ||
-                                          (model_object_new.is_mm_painted() && num_extruders_changed) ||
+                                          (model_object_new.is_mm_painted() && (num_extruders_changed || compaction_changed)) ||
                                           model_fuzzy_skin_data_changed(model_object, model_object_new) ||
                                           model_painted_modifier_data_changed(model_object, model_object_new);
         bool supports_differ            = model_volume_list_changed(model_object, model_object_new, ModelVolumeType::SUPPORT_BLOCKER) ||
@@ -2020,6 +2128,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             bool object_config_changed = ! model_object.config.timestamp_matches(model_object_new.config);
 			if (object_config_changed)
 				model_object.config.assign_config(model_object_new.config);
+            else if (compaction_changed && model_object.config.get() != model_object_new.config.get()) {
+                // Orca: assign_config(ModelConfig) skips equal timestamps, which the renumbered copy mirrors.
+                model_object.config.assign_config(model_object_new.config.get());
+                object_config_changed = true;
+            }
             if (! object_diff.empty() || object_config_changed || num_extruders_changed ) {
                 PrintObjectConfig new_config = PrintObject::object_config_from_model_object(m_default_object_config, model_object, num_extruders, print_variant_index);
                 for (const PrintObjectStatus &print_object_status : print_object_status_db.get_range(model_object)) {
@@ -2035,6 +2148,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 			model_volume_list_copy_configs(model_object /* dst */, model_object_new /* src */, ModelVolumeType::MODEL_PART);
 			model_volume_list_copy_configs(model_object /* dst */, model_object_new /* src */, ModelVolumeType::PARAMETER_MODIFIER);
 			model_volume_list_copy_configs(model_object /* dst */, model_object_new /* src */, ModelVolumeType::PAINTED_MODIFIER);
+            if (compaction_changed) {
+                assert(model_object.volumes.size() == model_object_new.volumes.size());
+                for (size_t i = 0; i < model_object.volumes.size(); ++ i)
+                    model_object.volumes[i]->config.assign_config(model_object_new.volumes[i]->config.get());
+            }
 			// Synchronize Precise Seam modifier volumes
 			model_volume_list_copy_configs(model_object /* dst */, model_object_new /* src */, precise_seam_types);
             layer_height_ranges_copy_configs(model_object.layer_config_ranges /* dst */, model_object_new.layer_config_ranges /* src */);

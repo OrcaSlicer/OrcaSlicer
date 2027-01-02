@@ -258,17 +258,17 @@ double lane_flush_volume_from_unknown_filament(const PrintConfig &config, size_t
     const LaneFlushSettings           settings             = lane_flush_settings(config);
     const std::vector<int>           &toolhead_of_filament = config.filament_map.values;
     const std::vector<unsigned char> &is_mixed             = config.filament_is_mixed.values;
+    const std::vector<int>           &synced               = config.filament_synced_toolhead.values;
     const size_t                      lane_count           = configured_lane_feeds(config).size();
 
-    size_t filament_count = std::min(toolhead_of_filament.size(), settings.filament_count);
-    // Without lane_feeds the map comes from a printer that takes a filament_mapping.
-    if (lane_count > 0)
-        filament_count = std::min(filament_count, lane_count);
+    const size_t filament_count = std::min(toolhead_of_filament.size(), settings.filament_count);
 
     double volume = 0.;
     for (size_t from = 0; from < filament_count; ++from) {
         const bool mixed = from < is_mixed.size() && is_mixed[from] != 0;
-        if (from != to && !mixed && toolhead_of_filament[from] == int(toolhead) + 1)
+        // Without lane_feeds the map comes from a printer that takes a filament_mapping.
+        const bool placed = lane_count == 0 || from < lane_count || (from < synced.size() && synced[from] > 0);
+        if (from != to && !mixed && placed && toolhead_of_filament[from] == int(toolhead) + 1)
             volume = std::max(volume, lane_flush_volume(settings, toolhead, from, to));
     }
     return volume;
@@ -326,7 +326,8 @@ std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print)
     if (!print.flushes_per_toolhead() || config.print_sequence.value == PrintSequence::ByObject)
         return std::nullopt;
     const std::vector<int> lane_toolheads = configured_lane_feeds(config);
-    if (lane_toolheads.empty())
+    // The advice moves spools between lanes, taking filament n to be in lane n. A synced filament need not be.
+    if (lane_toolheads.empty() || planned_lane_toolheads(print.full_print_config(), config.filament_synced_toolhead.values) != lane_toolheads)
         return std::nullopt;
 
     LaneFlushSettings flush_settings = lane_flush_settings(config);

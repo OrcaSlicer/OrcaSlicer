@@ -6855,6 +6855,60 @@ TEST_CASE("Syncing the AMS keeps a slot's user preset for the tray's filament", 
     }
 }
 
+TEST_CASE("A sync records the toolhead of the slot each filament was matched to", "[Preset][Bundle][AMS]")
+{
+    PresetBundle bundle;
+    Preset &pla     = add_inmemory_preset(bundle.filaments, "System PLA");
+    pla.is_system   = true;
+    pla.filament_id = "GFA00";
+    bundle.set_num_filaments(3u, std::string("#111111"));
+    auto add_tray = [&](int slot, const std::string &filament_id, const std::string &colour, int toolhead) {
+        DynamicPrintConfig config;
+        config.set_key_value("filament_id", new ConfigOptionStrings{filament_id});
+        config.set_key_value("filament_colour", new ConfigOptionStrings{colour});
+        config.set_key_value("filament_colour_type", new ConfigOptionStrings{"1"});
+        config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
+        config.set_key_value("ams_id", new ConfigOptionStrings{std::to_string(slot)});
+        config.set_key_value("slot_id", new ConfigOptionStrings{"0"});
+        config.set_key_value("filament_type", new ConfigOptionStrings{"PLA"});
+        if (toolhead > 0)
+            config.set_key_value("slot_toolhead", new ConfigOptionInt(toolhead));
+        bundle.filament_ams_list.emplace(slot, std::move(config));
+    };
+    std::vector<std::pair<DynamicPrintConfig *, std::string>> unknowns;
+    std::map<int, AMSMapInfo> maps;
+    MergeFilamentInfo merge_info;
+    const auto synced = [&bundle] { return synced_toolheads(bundle.project_config); };
+
+    SECTION("an overwrite skips the empty slot and the filament after it keeps its slot's toolhead") {
+        add_tray(0, "GFA00", "#FF0000", 1);
+        add_tray(1, "", "", 2);
+        add_tray(2, "GFA00", "#0000FF", 3);
+        REQUIRE(bundle.sync_ams_list(unknowns, false, maps, false, merge_info) == 2);
+        CHECK(synced() == std::vector<int>{1, 3});
+
+        bundle.set_num_filaments(3u, std::string("#222222"));
+        CHECK(synced() == std::vector<int>{1, 3, 0});
+        bundle.update_num_filaments(0);
+        CHECK(synced() == std::vector<int>{3, 0});
+    }
+    SECTION("a mapping leaves an unmatched filament without one, and an appended one has its slot's") {
+        const bool color_only = GENERATE(false, true);
+        add_tray(0, "GFA00", "#FF0000", 1);
+        add_tray(1, "GFA00", "#00FF00", 2);
+        add_tray(2, "GFA00", "#0000FF", 3);
+        maps = {{0, {"2", "0"}}, {2, {"0", "0"}}};
+        bundle.sync_ams_list(unknowns, true, maps, true, merge_info, color_only);
+        CHECK(synced() == (color_only ? std::vector<int>{3, 0, 1} : std::vector<int>{3, 0, 1, 2}));
+    }
+    SECTION("a printer that reports no toolheads clears them") {
+        bundle.project_config.option<ConfigOptionInts>("filament_synced_toolhead", true)->values = {4, 3, 2};
+        add_tray(0, "GFA00", "#FF0000", 0);
+        bundle.sync_ams_list(unknowns, false, maps, false, merge_info);
+        CHECK(synced().empty());
+    }
+}
+
 // A spool the printer cannot name is published as a tray that exists, shows its colour, and is
 // flagged a placeholder because it resolved to no preset. An overwrite sync must treat it like an
 // empty slot: keep the project filament there and leave every other slot's colour in place.

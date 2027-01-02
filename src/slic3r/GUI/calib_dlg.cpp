@@ -154,7 +154,7 @@ int calib_filament_extruder(size_t filament_id)
     const bool          assigns_tools = selected_printer_assigns_tools();
     // The printer's lanes fix the toolhead of their filaments, whatever the project's map says.
     std::vector<int>    filament_map  = plater.get_global_filament_map();
-    const bool          lanes_fix_map = apply_lane_feeds(bundle.printers.get_edited_preset().config, filament_map);
+    const bool          lanes_fix_map = apply_lane_feeds(bundle.printers.get_edited_preset().config, synced_toolheads(bundle.project_config), filament_map);
     return bed_exclusion_extruder_for_filament(filament_id, filament_map, plater.get_global_filament_map_mode(),
                                                assigns_tools, lanes_fix_map, nozzles != nullptr ? nozzles->size() : 1);
 }

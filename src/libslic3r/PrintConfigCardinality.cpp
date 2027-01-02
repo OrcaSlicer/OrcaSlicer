@@ -128,6 +128,7 @@ static const std::set<std::string> custom_keys = {
 
     // Hotend rack printers (H3C): owner-sized lists. An empty filament_diameter_map entry means "not chosen", so it must not be padded.
     "filament_diameter_map",
+    "filament_synced_toolhead",
     "extruder_nozzle_diameter",
     "extruder_nozzle_slot",
     "ams_nozzle_idx",

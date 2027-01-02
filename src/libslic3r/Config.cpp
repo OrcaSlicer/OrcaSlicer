@@ -876,11 +876,13 @@ ConfigSubstitutions ConfigBase::load_from_json(const std::string &file, ForwardC
 }
 
 // Hotend rack printers (H3C): lists sized by the printer that owns them. They are empty on every
-// other printer, and a project saves them as []. Reading [] back must keep them empty.
+// other printer, and a project saves them as []. Reading [] back must keep them empty, as it must
+// for the toolheads of a project that was never synced.
 static bool is_owner_sized_rack_option(const t_config_option_key &opt_key)
 {
     return opt_key == "extruder_nozzle_diameter" || opt_key == "extruder_nozzle_slot" ||
-           opt_key == "ams_nozzle_idx" || opt_key == "filament_diameter_map";
+           opt_key == "ams_nozzle_idx" || opt_key == "filament_diameter_map" ||
+           opt_key == "filament_synced_toolhead";
 }
 
 int ConfigBase::load_from_json(const std::string &file, ConfigSubstitutionContext& substitution_context, bool load_inherits_to_config, std::map<std::string, std::string>& key_values, std::string& reason)

@@ -53,6 +53,63 @@ private:
     bool       m_failed  = false;
 };
 
+// One reported slot, before build_ams_payload turns it into a device-model tray.
+struct MoonrakerAmsTrayData {
+    int         slot_index = 0;      // 0-based index in the agent's slot order
+    bool        has_filament = false;
+    std::string tray_type;           // Material type (e.g., "PLA", "ASA")
+    std::string tray_color;          // Raw color (#RRGGBB, 0xRRGGBB, or RRGGBBAA)
+    std::vector<std::string> tray_colors; // Optional: every color of a multi-color spool, in order (same formats).
+                                          // Used when it holds two or more; otherwise tray_color is the only one.
+    bool        colors_gradient = false;  // With tray_colors: blend them as a gradient instead of drawing segments
+    std::string tray_info_idx;       // Filament ID (optional)
+    int         bed_temp = 0;        // Optional
+    int         nozzle_temp = 0;     // Optional
+    int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
+    int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
+    std::string tag_uid;             // Non-empty for NFC/RFID-tagged slots, which are never pushed
+    std::string slot_name;           // Printer's slot name (AFC lane key, e.g. "lane1"); "" = none
+    std::string unit;                // Changer unit's stable id ("Turtle_1"); "" = flat
+    std::string unit_label;          // Unit display name; falls back to the id
+    std::string head;                // Klipper extruder fed ("extruder1"); "" = unknown
+    int         slot = 0;            // Position within its unit
+    int         virtual_tool = -1;   // T<n> currently mapped to the slot; -1 = unknown
+};
+
+// Orca: filament-changer dialects a Moonraker printer reports slots in, and the g-code each takes.
+// AFC addresses lanes by name, Happy Hare gates by index; neither carries vendor or sub-type.
+namespace MoonrakerFilamentDialect {
+enum class Dialect { none, afc_lane_data, happy_hare };
+bool        dialect_supports_push(Dialect dialect);
+std::string dialect_name(Dialect dialect);
+int extruder_index_from_name(const std::string& name); // "extruder" -> 0, "extruder2" -> 2, else -1
+std::vector<std::string> afc_push_scripts(const IPrinterAgent::FilamentSlotInfo& info);
+std::string              happy_hare_push_script(const IPrinterAgent::FilamentSlotInfo& info);
+// Print-start scripts: reset the map, assign each used tool, then SD start. tool_to_slot_1based:
+// index = 0-based tool, value = 1-based slot, 0 = unassigned. Empty when a used AFC slot has no name.
+// The *_mapping_script forms stop before the SD start, for a caller that starts the print itself.
+std::string afc_mapping_script(const std::vector<int>& tool_to_slot_1based, const std::vector<std::string>& slot_names);
+std::string happy_hare_mapping_script(const std::vector<int>& tool_to_slot_1based);
+std::string afc_mapping_start_script(const std::string& filename, const std::vector<int>& tool_to_slot_1based,
+                                     const std::vector<std::string>& slot_names);
+std::string happy_hare_mapping_start_script(const std::string& filename, const std::vector<int>& tool_to_slot_1based);
+// SD start with OPENACE_MAP="[[sliced,virtual],...]" (0-based); no reset, the job map ends with the job.
+std::string openace_mapping_start_script(const std::string& filename, const std::vector<int>& tool_to_slot_1based);
+// Highest T<n> + 1 in /printer/gcode/help; not the count, since toolchanger T0..T3 have no help
+// text and are not listed. 0 = none found.
+int tool_count_from_gcode_help(const nlohmann::json& help);
+// Every lane names its unit and its slot in that unit, so no AFC_stepper query is needed.
+bool lane_data_has_topology(const nlohmann::json& lanes);
+// Fills in the unit, slot and extruder a lane_data entry leaves out or blank from its AFC_stepper status object.
+void complete_lane_data(nlohmann::json& lanes, const nlohmann::json& status);
+// One lane_data entry ("lane" = virtual tool, "unit", optional "unit_name", "slot", "extruder_index" or "extruder"), a
+// record defined together with the AFC developers; false when it has no lane index. tray_info_idx is the entry's own
+// filament_id, left to the caller when it has none.
+bool read_lane_data_entry(const std::string& key, const nlohmann::json& lane, MoonrakerAmsTrayData& tray);
+// Pairs of lane names that claim the same unit and slot, in lane order.
+std::vector<std::pair<std::string, std::string>> duplicate_unit_slots(const std::vector<MoonrakerAmsTrayData>& trays);
+} // namespace MoonrakerFilamentDialect
+
 class MoonrakerPrinterAgent : public IPrinterAgent
 {
 public:
@@ -107,6 +164,13 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    // Writes use the dialect the last fetch read.
+    bool supports_filament_push() const override;
+    bool push_filament_info(std::string dev_id, const FilamentSlotInfo& info) override;
+    // AFC and Happy Hare take the map before the print starts.
+    bool supports_print_time_mapping() const override;
+    bool send_filament_mapping(const std::string& dev_id, const std::vector<int>& tool_to_slot) override;
+    bool bind_device_connection(const std::string& dev_id, const std::string& address, const std::string& access_code, bool use_ssl) override;
     std::vector<MachineTopology::MaterialUnit> material_units() const override;
 
     // The cameras found at connection: every enabled webcam Moonraker lists that the player can open. The getters
@@ -187,6 +251,14 @@ protected:
                          const std::string&           api_key,
                          const std::function<bool()>& cancelled,
                          nlohmann::json&              lane_data) const;
+    // AFC owns the slots of any printer it runs on, so agents that read their vendor's own slots try
+    // it first. GETs lane_data and applies it as apply_lane_filament_info() does.
+    bool fetch_afc_filament_info();
+    bool afc_active() const { return m_filament_dialect == MoonrakerFilamentDialect::Dialect::afc_lane_data; }
+    // Sends the changer map that send_filament_mapping() stashed; true when none was stashed.
+    bool send_changer_map();
+    // Cleared by each print start so a stale mapping cannot leak into a later job.
+    std::vector<int> m_pending_filament_map;
 
     struct MoonrakerDeviceInfo
     {
@@ -217,21 +289,7 @@ protected:
         std::chrono::milliseconds filament_retry{std::chrono::seconds(10)}; // Wait before a failed lane_data read is tried again
     } ws_timings;
 
-    // Tray data for AMS payload building
-    struct AmsTrayData {
-        int         slot_index = 0;      // 0-based slot index
-        bool        has_filament = false;
-        std::string tray_type;           // Material type (e.g., "PLA", "ASA")
-        std::string tray_color;          // Raw color (#RRGGBB, 0xRRGGBB, or RRGGBBAA)
-        std::vector<std::string> tray_colors; // Optional: every color of a multi-color spool, in order (same formats).
-                                              // Used when it holds two or more; otherwise tray_color is the only one.
-        bool        colors_gradient = false;  // With tray_colors: blend them as a gradient instead of drawing segments
-        std::string tray_info_idx;       // Filament ID (optional)
-        int         bed_temp = 0;        // Optional
-        int         nozzle_temp = 0;     // Optional
-        int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
-        int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
-    };
+    using AmsTrayData = MoonrakerAmsTrayData;
 
     // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
     // material among `filaments` when given. False when the response lists no lane.
@@ -243,7 +301,8 @@ protected:
 
     // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
     // spool (vt_slot), so the print dialog can map filaments to it; without one the external spool is left as it is.
-    // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level.
+    // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level. A TOOLCHANGER unit
+    // holds one slot, so ams_count is the slot count; every other unit holds four.
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
                            const AmsTrayData* external_spool = nullptr, DevAmsType ams_type = DevAmsType::AMS_LITE);
     // Name shown for a filament unit, or empty for the default name of its `ams_type`
@@ -300,6 +359,10 @@ protected:
     void start_status_stream(const std::string& dev_id, const std::string& base_url, const std::string& api_key);
     void stop_status_stream();
 
+    // Rebuilds device_info from the MachineObject when dev_id was never bound via
+    // bind_device_connection(). No-op if already current.
+    bool ensure_device_info(const std::string& dev_id);
+
     // State access for derived classes
     mutable std::recursive_mutex       state_mutex;
     // The Device tab's toolhead switch, reported in the status
@@ -331,8 +394,15 @@ protected:
     // Map filament type to OrcaFilamentLibrary preset ID for AMS sync compatibility
     static std::string map_filament_type_to_generic_id(const std::string& filament_type);
 
-    // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true. `http_status`, when
-    // given, is set to the status of the answer, or 0 without one.
+    // Blocking GET of a raw body; false on any non-200. Gives up once `cancelled` returns true. `http_status`, when given,
+    // is set to the status of the answer, or 0 without one.
+    bool fetch_body(const std::string&           url,
+                    const std::string&           api_key,
+                    std::string&                 response_body,
+                    std::string&                 error,
+                    const std::function<bool()>& cancelled   = {},
+                    unsigned*                    http_status = nullptr) const;
+    // The same for an endpoint that answers JSON, parsed
     bool get_json(const std::string&           url,
                   const std::string&           api_key,
                   const std::function<bool()>& cancelled,
@@ -346,6 +416,11 @@ private:
     int send_access_code(const std::string& dev_id);
 
     bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
+    // Older AFC leaves a lane's unit, slot and extruder to its AFC_stepper object; asks for those lane_data lacks.
+    void complete_afc_lane_data(const std::string&           base_url,
+                                const std::string&           api_key,
+                                const std::function<bool()>& cancelled,
+                                nlohmann::json&              lane_data) const;
     // Reads the lowest target of the chamber heater, which stays 0 when the printer does not tell
     void refresh_chamber_min_temp(const std::string& base_url, const std::string& api_key);
     // chamber_heater() with the lowest target read from the printer
@@ -355,6 +430,9 @@ private:
                                 bool&                        has_free,
                                 std::string&                 error,
                                 const std::function<bool()>& cancelled) const;
+    bool fetch_tool_count(const std::string& base_url, const std::string& api_key, int& tool_count, std::string& error) const;
+    // Refreshes m_tool_count from the printer's T<n> macros.
+    void probe_tool_count();
     bool query_printer_status(const std::string&           base_url,
                               const std::string&           api_key,
                               nlohmann::json&              status,
@@ -395,7 +473,14 @@ private:
     // System-specific filament fetch methods
     bool fetch_hh_filament_info(std::vector<AmsTrayData>& trays, int& max_lane_index);
     bool fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index);
+    void publish_afc_lanes(const std::vector<AmsTrayData>& lanes, int max_lane_index);
     bool fetch_creality_cfs_data(std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // Dialect of the last successful fetch; published with the slots so a send can re-confirm it.
+    MoonrakerFilamentDialect::Dialect m_filament_dialect = MoonrakerFilamentDialect::Dialect::none;
+    // AFC lane names by slot index, from the last AFC read; SET_MAP addresses lanes by name.
+    std::vector<std::string> m_lane_names;
+    // Logical tools registered at the last fetch (0 = not probed).
+    int m_tool_count = 0;
 
     static std::string normalize_color_value(const std::string& color);
 

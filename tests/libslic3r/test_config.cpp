@@ -2412,3 +2412,98 @@ TEST_CASE("resize_flush_volumes_matrix keeps the pairs and nozzles the old layou
         CHECK(matrix() == std::vector<double>{ 0, 123, 456, 0 });
     }
 }
+
+TEST_CASE("Filaments are decoupled from tools on a toolchanger", "[Config]") {
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4}));
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    REQUIRE(decouples_filaments_from_tools(config));
+
+    SECTION("a single tool") {
+        config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+    }
+    SECTION("single extruder multi material") {
+        config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+    }
+    SECTION("a Bambu printer") {
+        config.set_key_value("printer_model", new ConfigOptionString("Bambu Lab H2D"));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+    }
+    SECTION("lanes that pick the tools") {
+        config.set_key_value("lane_feeds", new ConfigOptionString("1,1,2"));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+    }
+    SECTION("a filament map that assigns the tools") {
+        CHECK_FALSE(decouples_filaments_from_tools(config, /*filament_map_assigns_tools=*/true));
+    }
+}
+
+TEST_CASE("The settings say whether a toolchanger takes a filament mapping", "[Config]") {
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4, 0.4, 0.4}));
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    REQUIRE_FALSE(takes_filament_mapping(config));
+
+    SECTION("the Snapmaker protocol") {
+        config.set_deserialize_strict({{"filament_mapping_protocol", "snapmaker"}});
+        CHECK(takes_filament_mapping(config));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+        CHECK(filament_namespace_size(config, 4) == 32);
+        CHECK(filament_capacity(config, 4) == 4);
+        config.set_key_value("device_tool_count", new ConfigOptionInt(28));
+        CHECK(filament_namespace_size(config, 4) == 28);
+        config.set_key_value("device_changer", new ConfigOptionString("afc"));
+        CHECK(filament_capacity(config, 4) == 28);
+    }
+    SECTION("the WonderMaker protocol, whose firmware only permutes its tools") {
+        config.set_deserialize_strict({{"filament_mapping_protocol", "wondermaker"}});
+        CHECK_FALSE(takes_filament_mapping(config));
+        CHECK(decouples_filaments_from_tools(config));
+        CHECK(filament_namespace_size(config, 4) == 4);
+    }
+    SECTION("a reported changer") {
+        config.set_key_value("device_changer", new ConfigOptionString("happy_hare"));
+        CHECK(takes_filament_mapping(config));
+        // Its wiring is the plan.
+        config.set_key_value("lane_feeds", new ConfigOptionString("1,1,2,3,4"));
+        CHECK_FALSE(takes_filament_mapping(config));
+    }
+    SECTION("a changer that feeds one hotend") {
+        config.set_key_value("device_changer", new ConfigOptionString("afc"));
+        config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+        CHECK_FALSE(takes_filament_mapping(config));
+    }
+}
+
+TEST_CASE("A sync caches the reported changer and tool count beside the vendor protocol", "[Config]") {
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"filament_mapping_protocol", "wondermaker"}});
+    CHECK(seed_printer_from_report(config, "afc", 32));
+    CHECK(filament_mapping_protocol_of(config) == FilamentMappingProtocol::fmpWonderMaker);
+    CHECK(reported_changer_of(config) == "afc");
+    CHECK(config.opt_int("device_tool_count") == 32);
+    CHECK_FALSE(seed_printer_from_report(config, "afc", 32));
+    // A count of 0 was not read; no changer means the printer has none any more.
+    CHECK(seed_printer_from_report(config, "", 0));
+    CHECK(reported_changer_of(config).empty());
+    CHECK(config.opt_int("device_tool_count") == 32);
+}
+
+TEST_CASE("A printer has viewable filaments with one per nozzle or a reported changer", "[Config]") {
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
+    CHECK_FALSE(printer_has_viewable_filaments(config, ""));     // plain single-nozzle printer
+    CHECK(printer_has_viewable_filaments(config, "afc"));
+    CHECK(printer_has_viewable_filaments(config, "happy_hare"));
+
+    // A multi-head toolchanger such as the Snapmaker U1 qualifies on its own nozzles.
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4, 0.4, 0.4}));
+    CHECK(printer_has_viewable_filaments(config, ""));
+
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+    CHECK_FALSE(printer_has_viewable_filaments(config, ""));     // nozzles share one hotend
+    CHECK(printer_has_viewable_filaments(config, "afc"));
+}
