@@ -27,6 +27,11 @@ public:
 public:
     static bool is_valid_mapping_result(const MachineObject* obj, std::vector<FilamentInfo>& result, bool check_empty_slot = false);
 
+    // Whether a hotend prints from both an external spool and an AMS slot in this mapping. On a direct-connected
+    // rack each slot feeds one rack position, so this is per hotend there (3-Ext and AMS slot 3 share hotend 3,
+    // 1-Ext and slot 3 don't); elsewhere it is per extruder, as before.
+    static bool has_ext_and_ams_on_one_hotend(MachineObject* obj, const std::vector<FilamentInfo>& mapping);
+
     static int ams_filament_mapping(const MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::vector<FilamentInfo>& result, std::vector<bool> map_opt, std::vector<int> exclude_id = std::vector<int>(), bool nozzle_has_ams_then_ignore_ext = false);
 };
 

@@ -25,6 +25,7 @@
 #include "libslic3r/I18N.hpp"
 #include "libslic3r_version.h"
 #include "GCodeProcessor.hpp"
+#include "SpareBlocks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +38,8 @@
 #include <boost/nowide/fstream.hpp>
 #include <boost/nowide/cstdio.hpp>
 #include <boost/filesystem/path.hpp>
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_reduce.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -54,6 +57,7 @@
 #include <float.h>
 #include <assert.h>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <iterator>
 #include <functional>
@@ -420,7 +424,7 @@ void GCodeProcessor::TimeMachine::reset()
     prev.reset();
     gcode_time.reset();
     blocks = std::vector<TimeBlock>();
-    g1_times_cache = std::vector<G1LinesCacheItem>();
+    g1_times_cache = G1TimesCache();
     first_layer_time = 0.0f;
     prepare_time = 0.0f;
     m_additional_time_buffer.clear();
@@ -561,8 +565,9 @@ size_t GCodeProcessor::TimeMachine::plan_klipper(bool lazy)
                 peak_cruise_v2 = std::min(sqr(block.feedrate_profile.cruise),
                                           0.5f * (mcr_start_v2 + reachable_mcr_v2));
             }
-            cruise_v2 = std::min({0.5f * (start_v2 + reachable_start_v2),
-                                  sqr(block.feedrate_profile.cruise), peak_cruise_v2});
+            // Not the std::min of a list, a library call with MSVC.
+            cruise_v2 = std::min(0.5f * (start_v2 + reachable_start_v2),
+                                 std::min(sqr(block.feedrate_profile.cruise), peak_cruise_v2));
             pending = 0;
         }
         // Until the forward pass, these fields hold v^2, not speeds; -1 marks
@@ -764,14 +769,7 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
             actual_speed_moves.push_back({
                 block.move_id,
                 std::nullopt,
-                (is_cruise_only || !has_deceleration) ? block.trapezoid.cruise_feedrate : block.feedrate_profile.exit,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt
+                (is_cruise_only || !has_deceleration) ? block.trapezoid.cruise_feedrate : block.feedrate_profile.exit
             });
         }
         g1_times_cache.push_back({ block.g1_line_id, block.remaining_internal_g1_lines, float(time) });
@@ -1003,9 +1001,9 @@ private:
     // gcode lines cache, used only when writing by time
     std::deque<LineData> m_lines;
     size_t               m_added_lines_counter{0};
-    // map of gcode line ids from original to final
+    // final id of each original gcode line; line ids count from 1, so line n is at n - 1
     // used to update m_result.moves[].gcode_id
-    std::vector<std::pair<size_t, size_t>> m_gcode_lines_map;
+    std::vector<unsigned int> m_gcode_lines_map;
 
     size_t m_times_cache_id{0};
 
@@ -1022,10 +1020,10 @@ public:
 #endif // NDEBUG
 
         // return: number of internal G1 lines (from G2/G3 splitting) processed
-        unsigned int update(const std::string& line, size_t lines_counter, size_t g1_lines_counter)
+        unsigned int update(const std::string& line, size_t g1_lines_counter)
     {
         unsigned int ret = 0;
-        m_gcode_lines_map.push_back({lines_counter, 0});
+        m_gcode_lines_map.push_back(0);
 
         if (GCodeReader::GCodeLine::cmd_is(line, "G0") || GCodeReader::GCodeLine::cmd_is(line, "G1") ||
             GCodeReader::GCodeLine::cmd_is(line, "G2") || GCodeReader::GCodeLine::cmd_is(line, "G3") ||
@@ -1082,8 +1080,20 @@ public:
         ++m_added_lines_counter;
         if (!ignore_from_move) {
             assert(!m_gcode_lines_map.empty());
-            m_gcode_lines_map.back().second = m_added_lines_counter;
+            m_gcode_lines_map.back() = static_cast<unsigned int>(m_added_lines_counter);
         }
+    }
+
+    // Lines are written as they are added, so append_unchanged_line() can be used.
+    bool writes_directly() const { return m_write_type == EWriteType::BySize; }
+
+    // Same as update() and append_line() for a G0 or G1 line written as it was read. The time that update() keeps for
+    // each line is only used when writing by time.
+    void append_unchanged_line(std::string_view line)
+    {
+        assert(writes_directly());
+        m_writer.append(line);
+        m_gcode_lines_map.push_back(static_cast<unsigned int>(++m_added_lines_counter));
     }
 
     // Insert the gcode lines required by the command cmd by backtracing into the cache
@@ -1136,7 +1146,7 @@ public:
                 m_size += out_line.length();
                 // synchronize gcode lines map
                 for (auto map_it = m_gcode_lines_map.rbegin(); map_it != m_gcode_lines_map.rbegin() + rev_it_dist - 1; ++map_it) {
-                    ++map_it->second;
+                    ++*map_it;
                 }
 
                 ++m_added_lines_counter;
@@ -1177,30 +1187,17 @@ public:
 
     void synchronize_moves(GCodeProcessorResult& result) const
     {
-        auto it = m_gcode_lines_map.begin();
-        for (GCodeProcessorResult::MoveVertex& move : result.moves) {
-            while (it != m_gcode_lines_map.end() && it->first < move.gcode_id) {
-                ++it;
-            }
-            if (it != m_gcode_lines_map.end() && it->first == move.gcode_id)
-                move.gcode_id = it->second;
-        }
+        for (GCodeProcessorResult::MoveVertex& move : result.moves)
+            move.gcode_id = remap_gcode_id(move.gcode_id);
     }
 
-    // Map a single first-pass (input) line id to its final output line id, using the same
-    // original->final table synchronize_moves() applies to the moves. The pre-heat injector's
+    // Map a single first-pass (input) line id to its final output line id. The pre-heat injector's
     // usage/skippable blocks are keyed on the pre-M73 input line id; this rebases them into the
     // output-line-id space the moves and the second pass both use. Sentinel (unsigned)-1 and any
-    // id with no exact table entry are returned unchanged, matching synchronize_moves' exact-match rule.
+    // id that is not of a line of the file are returned unchanged.
     unsigned int remap_gcode_id(unsigned int gcode_id) const
     {
-        if (gcode_id == static_cast<unsigned int>(-1))
-            return gcode_id;
-        auto it = std::lower_bound(m_gcode_lines_map.begin(), m_gcode_lines_map.end(), static_cast<size_t>(gcode_id),
-            [](const std::pair<size_t, size_t>& e, size_t v) { return e.first < v; });
-        if (it != m_gcode_lines_map.end() && it->first == static_cast<size_t>(gcode_id))
-            return static_cast<unsigned int>(it->second);
-        return gcode_id;
+        return gcode_id > 0 && gcode_id <= m_gcode_lines_map.size() ? m_gcode_lines_map[gcode_id - 1] : gcode_id;
     }
 
     size_t get_size() const { return m_size; }
@@ -1456,7 +1453,7 @@ void GCodeProcessor::run_post_process()
         replace_tag(ETags::Normal_Print_Time_Placeholder, get_time_dhm(PrintEstimatedStatistics::ETimeMode::Normal));
         replace_tag(ETags::Silent_Print_Time_Placeholder, is_stealth_time_estimator_enabled() ?
                                                               get_time_dhm(PrintEstimatedStatistics::ETimeMode::Stealth) :
-                                                              short_time("N/A"));
+                                                              get_short_time_dhms(0));
         const double total_cost = filament_total_cost + m_print->config().time_cost.value * print_time_total_sec / 3600.0;
         replace_tag(ETags::Total_Weight_Placeholder, Slic3r::float_to_string_decimal_point(filament_total_g, 2));
         replace_tag(ETags::Total_Cost_Placeholder, Slic3r::float_to_string_decimal_point(total_cost, 2));
@@ -1483,7 +1480,7 @@ void GCodeProcessor::run_post_process()
     };
 
     // Iterators for the normal and silent cached time estimate entry recently processed, used by process_line_G1.
-    auto g1_times_cache_it = Slic3r::reserve_vector<std::vector<TimeMachine::G1LinesCacheItem>::const_iterator>(m_time_processor.machines.size());
+    auto g1_times_cache_it = Slic3r::reserve_vector<TimeMachine::G1TimesCache::const_iterator>(m_time_processor.machines.size());
     for (const auto& machine : m_time_processor.machines)
         g1_times_cache_it.emplace_back(machine.g1_times_cache.begin());
 
@@ -1862,7 +1859,23 @@ void GCodeProcessor::run_post_process()
             bool eof       = cnt_read == 0;
             auto it        = buffer.begin();
             auto it_bufend = buffer.begin() + cnt_read;
+            // Every inline placeholder contains '@'.
+            const bool copy_moves = export_line.writes_directly() && ::memchr(buffer.data(), '@', cnt_read) == nullptr &&
+                                    ::memchr(buffer.data(), '\r', cnt_read) == nullptr;
             while (it != it_bufend || (eof && ! gcode_line.empty())) {
+                // Orca: most lines are moves that stay as they are, so they skip the line buffer and the checks below.
+                if (copy_moves && gcode_line.empty() && it_bufend - it > 3 && it[0] == 'G' && (it[1] == '0' || it[1] == '1') && it[2] == ' ') {
+                    const char* line = &*it;
+                    if (const void* eol = ::memchr(line, '\n', it_bufend - it); eol != nullptr) {
+                        const size_t length = static_cast<const char*>(eol) - line + 1;
+                        ++line_id;
+                        export_line.append_unchanged_line({line, length});
+                        // add lines M73 where needed
+                        process_line_move(g1_lines_counter++);
+                        it += length;
+                        continue;
+                    }
+                }
                 // Find end of line.
                 bool eol    = false;
                 auto it_end = it;
@@ -1882,7 +1895,7 @@ void GCodeProcessor::run_post_process()
 
                 if (eol) {
                     ++line_id;
-                    const unsigned int internal_g1_lines_counter = export_line.update(gcode_line, line_id, g1_lines_counter);
+                    const unsigned int internal_g1_lines_counter = export_line.update(gcode_line, g1_lines_counter);
                     // Orca: track the current layer for preheat temperature selection.
                     // The line is ";" + reserved_tag(Layer_Change) + EOL; match it independent of
                     // BBL vs. compatible flavor (which differ in the tag text).
@@ -2398,10 +2411,10 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
         return gcode_id;
     };
 
-    auto adjust_iter = [&](std::vector<GCodeProcessorResult::MoveVertex>::const_iterator iter,
-                           const std::vector<GCodeProcessorResult::MoveVertex>::const_iterator& begin,
-                           const std::vector<GCodeProcessorResult::MoveVertex>::const_iterator& end,
-                           bool forward) -> std::vector<GCodeProcessorResult::MoveVertex>::const_iterator {
+    auto adjust_iter = [&](GCodeProcessorResult::Moves::const_iterator iter,
+                           const GCodeProcessorResult::Moves::const_iterator& begin,
+                           const GCodeProcessorResult::Moves::const_iterator& end,
+                           bool forward) -> GCodeProcessorResult::Moves::const_iterator {
         if (forward) {
             while (iter != end) {
                 unsigned current_id = iter->gcode_id;
@@ -2885,12 +2898,37 @@ void GCodeProcessor::UsedFilaments::process_caches(GCodeProcessor* processor)
     process_total_volume_cache(processor);
 }
 
+std::vector<double> GCodeProcessorResult::layer_print_zs() const
+{
+    std::vector<double> zs;
+    unsigned int        layer = std::numeric_limits<unsigned int>::max();
+    // The preview does not load the first move.
+    for (size_t i = 1; i < moves.size(); ++i) {
+        if (moves[i].layer_id == layer)
+            continue;
+        layer = moves[i].layer_id;
+        if (layer >= layer_zs.size() || std::isnan(layer_zs[layer]))
+            return {};
+        zs.emplace_back(layer_zs[layer]);
+    }
+    return zs;
+}
+
+void GCodeProcessor::store_layer_z(float z)
+{
+    // The layer_id of the moves that follow.
+    const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
+    if (m_result.layer_zs.size() <= layer)
+        m_result.layer_zs.resize(layer + 1, std::numeric_limits<float>::quiet_NaN());
+    m_result.layer_zs[layer] = z;
+}
+
 void GCodeProcessorResult::reset() {
     //BBS: add mutex for protection of gcode result
     lock();
 
     // moves and lines_ends grow with the print: free them, as no reset result reuses the capacity.
-    clear_and_shrink(moves);
+    Moves().swap(moves);
     clear_and_shrink(overhang_line_profiles);
     plate_mass = {};
     first_layer_print_bbox.reset();
@@ -2934,6 +2972,7 @@ void GCodeProcessorResult::reset() {
     filament_costs = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_COST);
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     spiral_vase_mode = false;
+    layer_zs.clear();
     layer_filaments.clear();
     filament_change_sequence.clear();
     used_mixed_filaments.clear();
@@ -3174,32 +3213,48 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
 
     struct GCodePosInfo
     {
-        Points pos;
-        Points pos_custom;
-        float  max_print_z;
-        float  max_print_z_custom;
+        BoundingBox extents;
+        float       max_print_z { 0.f };
     };
-    std::map<int, std::map<int, GCodePosInfo>> gcode_path_pos; // object_id, filament_id, pos
-    for (const GCodeProcessorResult::MoveVertex &move : m_result.moves) {
-        // sometimes, the start line extrude was outside the edge of plate a little, this is allowed, so do not include into the gcode_path_pos
-        if (move.type == EMoveType::Extrude /* && move.extrusion_role != ExtrusionRole::erFlush || move.type == EMoveType::Travel*/) {
-            const Vec3d cp = compare_pos(move);
-            // For belt printers we read Z from the inverse-transformed position
-            // (post-origin-snap, pre-machine-frame).  Otherwise keep the
-            // original print_z source (the slicer's layer-Z comment) so
-            // non-belt behaviour is bit-for-bit unchanged.
-            const float z_for_height = machine_frame_active ? float(cp.z()) : move.print_z;
-            if (move.extrusion_role == ExtrusionRole::erCustom) {
-                gcode_path_pos[move.object_label_id][int(move.extruder_id)].pos_custom.emplace_back(to_2d(cp));
-                gcode_path_pos[move.object_label_id][int(move.extruder_id)].max_print_z_custom =
-                    std::max(gcode_path_pos[move.object_label_id][int(move.extruder_id)].max_print_z_custom, z_for_height);
-            } else {
-                gcode_path_pos[move.object_label_id][int(move.extruder_id)].pos.emplace_back(to_2d(cp));
-                gcode_path_pos[move.object_label_id][int(move.extruder_id)].max_print_z = std::max(gcode_path_pos[move.object_label_id][int(move.extruder_id)].max_print_z,
-                                                                                                   z_for_height);
+    using GCodePathPos = std::map<int, std::map<int, GCodePosInfo>>; // object_id, filament_id, pos
+    const GCodePathPos gcode_path_pos = tbb::parallel_reduce(
+        tbb::blocked_range<size_t>(0, m_result.moves.size(), 1 << 15), GCodePathPos(),
+        [&](const tbb::blocked_range<size_t> &range, GCodePathPos path_pos) {
+            // Consecutive moves nearly always share the object and the filament.
+            GCodePosInfo *info        = nullptr;
+            int           object_id   = 0;
+            int           filament_id = 0;
+            auto          it          = m_result.moves.cbegin() + range.begin();
+            for (size_t i = range.begin(); i != range.end(); ++i, ++it) {
+                const GCodeProcessorResult::MoveVertex &move = *it;
+                // sometimes, the start line extrude was outside the edge of plate a little, this is allowed, so custom G-code is not checked
+                if (move.type != EMoveType::Extrude || move.extrusion_role == ExtrusionRole::erCustom)
+                    continue;
+                if (info == nullptr || object_id != move.object_label_id || filament_id != int(move.extruder_id)) {
+                    object_id   = move.object_label_id;
+                    filament_id = int(move.extruder_id);
+                    info        = &path_pos[object_id][filament_id];
+                }
+                const Vec3d cp = compare_pos(move);
+                // For belt printers we read Z from the inverse-transformed position
+                // (post-origin-snap, pre-machine-frame).  Otherwise keep the
+                // original print_z source (the slicer's layer-Z comment) so
+                // non-belt behaviour is bit-for-bit unchanged.
+                const float z_for_height = machine_frame_active ? float(cp.z()) : move.print_z;
+                info->extents.merge(to_2d(cp));
+                info->max_print_z = std::max(info->max_print_z, z_for_height);
             }
-        }
-    }
+            return path_pos;
+        },
+        [](GCodePathPos left, const GCodePathPos &right) {
+            for (const auto &[object_id, filaments] : right)
+                for (const auto &[filament_id, info] : filaments) {
+                    GCodePosInfo &merged = left[object_id][filament_id];
+                    merged.extents.merge(info.extents);
+                    merged.max_print_z = std::max(merged.max_print_z, info.max_print_z);
+                }
+            return left;
+        });
 
     bool valid = true;
     Point plate_offset = Point(scale_(m_x_offset), scale_(m_y_offset));
@@ -3239,11 +3294,8 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
             // filament's extruder, so leave that filament unchecked.
             if (extruder_id < 0)
                 continue;
-            Points iter_points;//temp points
-            iter_points.insert(iter_points.end(), iter->second.pos.begin(), iter->second.pos.end());// put object/wipetower extrude position in
-            Polygon     path_poly(iter_points);
-            if (path_poly.empty()) continue;
-            BoundingBox bbox = path_poly.bounding_box();
+            // Like the box of a polygon, the box of a straight path is left undefined.
+            const BoundingBox bbox(iter->second.extents.min, iter->second.extents.max);
             if (plate_printable_bbox.defined) {
                 if (!plate_printable_bbox.contains(bbox)) { // out of the bed area
                     m_result.gcode_check_result.error_code |= (1<<2);
@@ -3279,11 +3331,6 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
             // }
 
             if (extruder_size > 1) {// in multi extruder condition
-                /*//iter_points.insert(iter_points.end(), iter->second.pos_custom.begin(), iter->second.pos_custom.end()); // put custom extrude position in
-                //Polygon     path_poly_custom(iter_points);
-                //BoundingBox bbox_custom = path_poly_custom.bounding_box();
-                //bbox_custom.offset(-scale_(1.0)); // Narrow the range to provide a tolerance for the custom gcode
-                //bbox.merge(bbox_custom);          // merge the custom gcode pos with other pos*/
                 const uint64_t unprintable_mask = unprintable_extruders(bbox);
                 // check printable area
                 if ((extruder_id < unprintable_areas.size()) && (unprintable_mask & (uint64_t(1) << extruder_id))) {
@@ -3379,7 +3426,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_filament_pre_cooling_temp          = config.filament_pre_cooling_temperature.values;
     m_filament_preheat_temperature_delta = config.filament_preheat_temperature_delta.values;
     m_enable_pre_heating                 = config.enable_pre_heating.value;
-    m_handle_hotend_as_extruder           = config.handle_hotend_as_extruder.value;
+    m_handle_hotend_as_extruder          = config.handle_hotend_as_extruder.value;
     if (const ConfigOptionBool* has_switcher = config.option<ConfigOptionBool>("has_filament_switcher"))
         m_has_filament_switcher = has_switcher->value;
     m_result.extruder_types.resize(config.extruder_type.values.size());
@@ -3576,7 +3623,8 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
         m_extruder_max_nozzle_count = extruder_max_nozzle_count->values;
     }
 
-    // Preheat and cooldown inputs for the second pass.
+    // Pre-heat / pre-cool injector estimator inputs. Gated on enable_pre_heating; consumed later by the
+    // injector side-pass. nozzle_diameter uses the non-nullable ConfigOptionFloats type.
     const ConfigOptionFloatsNullable* hotend_cooling_rate = config.option<ConfigOptionFloatsNullable>("hotend_cooling_rate");
     if (hotend_cooling_rate != nullptr)
         m_hotend_cooling_rate = hotend_cooling_rate->values;
@@ -3964,7 +4012,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     // result so the multi-nozzle device GUI can map filaments to physical nozzles. The normal
     // streaming export uses the PrintConfig overload and hands the live grouping over separately, so
     // it is intentionally not touched here.
-    ensure_nozzle_group_result(static_cast<int>(m_result.filaments_count));
+    ensure_nozzle_group_result(static_cast<int>(m_result.filaments_count), config);
 }
 
 void GCodeProcessor::reset()
@@ -4078,6 +4126,7 @@ void GCodeProcessor::reset()
     m_outer_overhang_candidate = false;
 
     m_producer = EProducer::Unknown;
+    m_header_filaments.clear();
 
     m_time_processor.reset();
     m_used_filaments.reset();
@@ -4093,6 +4142,7 @@ void GCodeProcessor::reset()
 
     m_seams_count = 0;
     m_g29_time_added = false;
+    m_measure_g29_time = false;
     m_preheat_time = 0.f;
     m_preheat_steps = 1;
 }
@@ -4128,24 +4178,40 @@ void GCodeProcessor::process_file(const std::string& filename, std::function<voi
     CNumericLocalesSetter locales_setter;
 
     // pre-processing
-    // parse the gcode file to detect its producer
+    // parse the gcode file to detect its producer and the filaments its header lists as used
     {
-        m_parser.parse_file_raw(filename, [this](GCodeReader& reader, const char *begin, const char *end) {
+        // The custom file start G-code comes before the header and can name the slicer and hold commands, so look for the
+        // header past them. A file without one stops after this many lines.
+        size_t lines_left  = 1000;
+        bool   in_header   = false;
+        bool   header_read = false;
+        m_parser.parse_file_raw(filename, [&](GCodeReader& reader, const char *begin, const char *end) {
+            bool config_read = false;
             begin = skip_whitespaces(begin, end);
             if (begin != end && *begin == ';') {
                 // Comment.
                 begin = skip_whitespaces(++ begin, end);
                 end   = remove_eols(begin, end);
-                if (begin != end) {
-                    if (m_producer == EProducer::Unknown) {
-                        if (detect_producer(std::string_view(begin, end - begin))) {
-                            m_parser.quit_parsing();
-                        }
-                    } else if (std::string(begin, end).find("CONFIG_BLOCK_END") != std::string::npos) {
-                        m_parser.quit_parsing();
-                    }
+                const std::string_view      comment(begin, end - begin);
+                static constexpr const char filament_list[] = "filament: ";
+                if (m_producer == EProducer::Unknown)
+                    detect_producer(comment);
+                else
+                    config_read = boost::contains(comment, "CONFIG_BLOCK_END");
+                if (boost::contains(comment, "HEADER_BLOCK_START")) {
+                    in_header = true;
+                } else if (in_header && boost::starts_with(comment, filament_list)) {
+                    std::istringstream ids(std::string(comment.substr(std::strlen(filament_list))));
+                    for (unsigned int id = 0; ids >> id; ids.ignore())
+                        if (id > 0)
+                            m_header_filaments.push_back(id - 1);
+                    header_read = true;
+                } else if (in_header && boost::contains(comment, "HEADER_BLOCK_END")) {
+                    header_read = true;
                 }
             }
+            if (m_producer != EProducer::Unknown && (header_read || config_read || (!in_header && -- lines_left == 0)))
+                m_parser.quit_parsing();
         });
         m_parser.reset();
 
@@ -4214,6 +4280,21 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     m_parser.parse_buffer(buffer, [this](GCodeReader&, const GCodeReader::GCodeLine& line) {
         this->process_gcode_line(line, false);
     });
+}
+
+void GCodeProcessor::process_buffer(const GCodeReader::ParsedBuffer& buffer, std::vector<ExtrusionMass>& masses, SpareBlocks* spare_blocks)
+{
+    masses.clear();
+    const ScopeGuard restore([this]() { m_pending_masses = nullptr; SpareBlocks::current = nullptr; });
+    m_pending_masses     = &masses;
+    SpareBlocks::current = spare_blocks;
+    buffer.for_each_line([this](const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
+}
+
+void GCodeProcessor::add_masses(const std::vector<ExtrusionMass>& masses)
+{
+    for (const ExtrusionMass& extrusion : masses)
+        add_mass(extrusion);
 }
 
 void GCodeProcessor::configure_exclusion_volume_path_check(const PrintConfig &config)
@@ -4307,7 +4388,7 @@ float GCodeProcessor::get_prepare_time(PrintEstimatedStatistics::ETimeMode mode)
 
 std::string GCodeProcessor::get_time_dhm(PrintEstimatedStatistics::ETimeMode mode) const
 {
-    return (mode < PrintEstimatedStatistics::ETimeMode::Count) ? short_time(get_time_dhms(float(m_time_processor.machines[static_cast<size_t>(mode)].time))) : std::string("N/A");
+    return (mode < PrintEstimatedStatistics::ETimeMode::Count) ? get_short_time_dhms(float(m_time_processor.machines[static_cast<size_t>(mode)].time)) : std::string("N/A");
 }
 
 std::vector<std::pair<CustomGCode::Type, std::pair<float, float>>> GCodeProcessor::get_custom_gcode_times(PrintEstimatedStatistics::ETimeMode mode, bool include_remaining) const
@@ -4464,6 +4545,11 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
     m_start_position = m_end_position;
 
     const std::string_view cmd = line.cmd();
+    // Nearly all lines are G1 lines, skip the search for the command.
+    if (cmd == "G1") {
+        process_G1(line);
+        return;
+    }
     if (m_flavor == gcfKlipper)
     {
         if (ascii_iequals(cmd, "SET_VELOCITY_LIMIT"))
@@ -4738,15 +4824,14 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     // ; Z_HEIGHT:
     if (boost::starts_with(comment, " Z_HEIGHT:")) {
         m_print_z = get_z_height(comment);
+        store_layer_z(m_print_z);
         return;
     }
 
-    // ;Z: -- the layer Z tag non-BBL printers write.  Only read on a belt printer,
-    // where the preview labels its layers with it (GCodeViewer::load_as_gcode);
-    // elsewhere print_z stays unset, as it always was, so nothing downstream of
-    // it changes for other printers.
-    if (m_belt_printer && boost::starts_with(comment, "Z:")) {
-        m_print_z = get_z_height(comment);
+    // ;Z: -- the layer Z tag non-BBL printers write. MoveVertex::print_z stays unset
+    // for them, as the check of the printable height reads it.
+    if (boost::starts_with(comment, "Z:")) {
+        store_layer_z(get_z_height(comment));
         return;
     }
 
@@ -5713,7 +5798,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     const float delta_xyz = std::sqrt(sqr(delta_pos[X]) + sqr(delta_pos[Y]) + sqr(delta_pos[Z]));
     m_travel_dist = delta_xyz;
 
-    if (!m_processing_homing_move) {
+    if (!m_processing_homing_move && m_exclusion_volume_path_checker.configured()) {
         std::optional<ExclusionVolumeMotionType> exclusion_motion_type;
         switch (type) {
         case EMoveType::Travel:
@@ -5779,7 +5864,8 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         if (m_forced_height > 0.0f)
             m_height = m_forced_height;
         else if (origin == G1DiscretizationOrigin::G1) {
-            if (m_end_position[Z] > m_extruded_last_z + EPSILON)
+            // Belt printers: G-code Z is belt travel, not a layer height
+            if (m_result.belt_tilt_angle == 0.f && m_end_position[Z] > m_extruded_last_z + EPSILON)
                 m_height = m_end_position[Z] - m_extruded_last_z;
         }
 
@@ -6119,11 +6205,9 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             block.max_mcr_entry_speed_sqr = std::min(sqr(block.max_entry_speed), previous.max_mcr_entry_speed_sqr + previous.mcr_delta_v2);
         }
         block.flags.nominal_length = (block.feedrate_profile.cruise <= v_allowable);
+        // The planner calculates the trapezoid.
         block.flags.recalculate = true;
         block.safe_feedrate = curr.safe_feedrate;
-
-        // calculates block trapezoid
-        block.calculate_trapezoid();
 
         // updates previous
         prev = curr;
@@ -6190,7 +6274,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     }
 
     if (type == EMoveType::Extrude)
-        add_object_mass(filament_id, area_filament_cross_section * delta_pos[E]);
+        store_mass(filament_id, area_filament_cross_section * delta_pos[E]);
 
     // store move
     store_move_vertex(type);
@@ -6238,7 +6322,7 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
         return type;
         };
 
-    ++m_g1_line_id;
+    // A virtual move has no G1 line in the exported G-code, so it is not counted in m_g1_line_id.
 
     // enable processing of lines M201/M203/M204/M205
     m_time_processor.machine_envelope_processing_enabled = true;
@@ -6511,11 +6595,9 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
 
         block.max_entry_speed = vmax_junction;
         block.flags.nominal_length = (block.feedrate_profile.cruise <= v_allowable);
+        // The planner calculates the trapezoid.
         block.flags.recalculate = true;
         block.safe_feedrate = curr.safe_feedrate;
-
-        // calculates block trapezoid
-        block.calculate_trapezoid();
 
         // updates previous
         prev = curr;
@@ -7288,6 +7370,8 @@ void GCodeProcessor::process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& l
             // No usable MOVE_SPEED: keep the restored speed.
         }
         m_global_positioning_type = EPositioningType::Absolute;
+        // Decrement the G1 count, as process_G1() increments it and this travel is not a G1 line.
+        --m_g1_line_id;
         process_G1({ double(state.position[X]) - m_origin[X], double(state.position[Y]) - m_origin[Y],
                      double(state.position[Z]) - m_origin[Z], std::nullopt },
                    double(speed) / MMMIN_TO_MMSEC);
@@ -7815,7 +7899,7 @@ void GCodeProcessor::init_filament_maps_and_nozzle_type_when_import_only_gcode()
 // multi-nozzle device GUI would find nozzle_group_result == NULL and the rack print-dispatch mapping
 // request fails with code -1. Only invoked from the DynamicPrintConfig apply_config (the reprocess /
 // import path); the normal streaming export keeps handing the live grouping over separately.
-void GCodeProcessor::ensure_nozzle_group_result(int min_filament_count)
+void GCodeProcessor::ensure_nozzle_group_result(int min_filament_count, const DynamicPrintConfig &config)
 {
     if (m_nozzle_group_result) {
         // A grouping was already seeded from the reloaded result (initialize_from_context). Publish it
@@ -7846,30 +7930,61 @@ void GCodeProcessor::ensure_nozzle_group_result(int min_filament_count)
         value = std::max(0, value);
     }
 
-    int max_extruder_id = *std::max_element(filament_map.begin(), filament_map.end());
-    max_extruder_id = std::max(0, max_extruder_id);
+    // On a hotend rack only the filaments the header lists are used. Without a list, and on any other printer, all are.
+    std::vector<unsigned int> used_filaments;
+    if (m_handle_hotend_as_extruder)
+        std::copy_if(m_header_filaments.begin(), m_header_filaments.end(), std::back_inserter(used_filaments),
+                     [filament_count](unsigned int filament) { return filament < static_cast<unsigned int>(filament_count); });
+    if (used_filaments.empty()) {
+        used_filaments.resize(filament_count);
+        std::iota(used_filaments.begin(), used_filaments.end(), 0u);
+    }
+
+    // Orca: the hotends of a rack keep their filament, so the grouping needs the hotend each filament printed with. The
+    // settings in the file hold it in filament_nozzle_map. Any other printer gets one nozzle per extruder.
+    const std::vector<int> &hotend_map = config.option<ConfigOptionInts>("filament_nozzle_map")->values;
+    const auto is_hotend = [](int hotend) { return hotend >= 0 && hotend < static_cast<int>(MAXIMUM_EXTRUDER_NUMBER); };
+    const bool has_hotends = m_handle_hotend_as_extruder && hotend_map.size() >= static_cast<size_t>(filament_count) &&
+                             std::all_of(used_filaments.begin(), used_filaments.end(),
+                                         [&](unsigned int filament) { return is_hotend(hotend_map[filament]); });
+    std::vector<int> filament_nozzle_map = filament_map;
+    // An unused filament can name no hotend, and takes the first one.
+    if (has_hotends)
+        std::transform(hotend_map.begin(), hotend_map.begin() + filament_count, filament_nozzle_map.begin(),
+                       [&](int hotend) { return is_hotend(hotend) ? hotend : 0; });
+
+    // The list is indexed by nozzle id. A manual map holds rack positions, so some entries can have no filament. They
+    // stay in the list, because the H parameter of a filament change holds the same numbers.
+    const int max_nozzle_id = *std::max_element(filament_nozzle_map.begin(), filament_nozzle_map.end());
 
     std::string nozzle_diameter = format_diameter_to_str(DEFAULT_TOOLPATH_WIDTH);
     std::vector<MultiNozzleUtils::NozzleInfo> nozzle_list;
-    nozzle_list.reserve(static_cast<size_t>(max_extruder_id + 1));
-    for (int extruder_id = 0; extruder_id <= max_extruder_id; ++extruder_id) {
+    nozzle_list.reserve(static_cast<size_t>(max_nozzle_id) + 1);
+    for (int nozzle_id = 0; nozzle_id <= max_nozzle_id; ++nozzle_id) {
         MultiNozzleUtils::NozzleInfo info;
         info.diameter    = nozzle_diameter;
         info.volume_type = NozzleVolumeType::nvtStandard;
-        info.extruder_id = extruder_id;
-        info.group_id    = extruder_id;
+        info.extruder_id = has_hotends ? 0 : nozzle_id;
+        info.group_id    = nozzle_id;
         nozzle_list.emplace_back(std::move(info));
     }
 
-    std::vector<int> filament_nozzle_map(filament_count, 0);
-    for (int i = 0; i < filament_count; ++i) {
-        filament_nozzle_map[i] = filament_map[i];
-    }
-
-    std::vector<unsigned int> used_filaments;
-    used_filaments.reserve(filament_count);
-    for (int i = 0; i < filament_count; ++i) {
-        used_filaments.push_back(static_cast<unsigned int>(i));
+    if (has_hotends) {
+        // The flow type picks the machine limits of a hotend.
+        const std::vector<int> &volume_map = config.option<ConfigOptionInts>("filament_volume_map")->values;
+        const bool has_volumes = volume_map.size() >= static_cast<size_t>(filament_count);
+        const auto describe_hotend = [&](int filament) {
+            MultiNozzleUtils::NozzleInfo &hotend = nozzle_list[filament_nozzle_map[filament]];
+            hotend.extruder_id = filament_map[filament];
+            if (has_volumes)
+                hotend.volume_type = NozzleVolumeType(volume_map[filament]);
+        };
+        for (int i = 0; i < filament_count; ++i)
+            describe_hotend(i);
+        // The slicer sets the toolhead and flow type of the used filaments only. An unused one can name the same hotend
+        // with other values, so the used ones go last.
+        for (unsigned int filament : used_filaments)
+            describe_hotend(static_cast<int>(filament));
     }
 
     auto result = MultiNozzleUtils::LayeredNozzleGroupResult::create(filament_nozzle_map, nozzle_list, used_filaments);
@@ -7927,11 +8042,11 @@ std::optional<MultiNozzleUtils::NozzleInfo> GCodeProcessor::resolve_target_nozzl
 
 void GCodeProcessor::process_filament_change(int id, int nozzle_id)
 {
-    // Preheat needs the loaded-hotend swap time during streaming. Keep the existing
-    // timing model (including M73 progress) when preheating is disabled.
-    const bool rack_timing = m_enable_pre_heating && m_handle_hotend_as_extruder;
-    const auto& nozzle_group = rack_timing && m_nozzle_group_result
-        ? m_nozzle_group_result : m_result.nozzle_group_result;
+    // Gate: outside the multi-nozzle context, or when the nozzle-grouping result is not available
+    // (the export of a printer without a rack sets it after the stream), run the existing single-arg model byte-for-byte.
+    // The hotends of a rack keep their filament, which the single-arg model cannot tell, so a rack printer
+    // takes the grouping handed over before the stream, or read from the settings of an opened file.
+    const auto& nozzle_group = m_handle_hotend_as_extruder ? m_nozzle_group_result : m_result.nozzle_group_result;
     if (!use_multi_nozzle_change_time_model() || !nozzle_group) {
         // Orca: occupancy bookkeeping is deliberately decoupled from the gated change-time model:
         // the per-slot machine-limit resolution needs the recorder during the streaming pass,
@@ -7954,11 +8069,16 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
     if (prev_filament_id == id && nozzle_id == -1)
         return;
 
+    // Resolve the destination nozzle: by explicit H<nozzle> id first, else the filament's first nozzle.
+    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*nozzle_group, id, nozzle_id);
+    // Nor does one that names the rack hotend already on the toolhead.
+    if (m_handle_hotend_as_extruder && prev_filament_id == id && target_nozzle_info && target_nozzle_info->extruder_id == prev_extruder_id &&
+        target_nozzle_info->group_id == m_nozzle_status_recorder.get_nozzle_in_extruder(prev_extruder_id))
+        return;
+
     if (prev_extruder_id != -1)
         m_last_filament_id[prev_extruder_id] = static_cast<unsigned char>(prev_filament_id);
 
-    // Resolve the destination nozzle: by explicit H<nozzle> id first, else the filament's first nozzle.
-    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*nozzle_group, id, nozzle_id);
     if (!target_nozzle_info)
         return;
 
@@ -7970,9 +8090,10 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
     const int old_filament_in_nozzle   = m_nozzle_status_recorder.get_filament_in_nozzle(new_nozzle_id_in_extruder);
     const int old_filament_in_extruder = m_nozzle_status_recorder.get_filament_in_nozzle(old_nozzle_id_in_extruder);
 
-    const bool nozzle_change = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
-    const bool extruder_change = new_extruder_id != old_extruder_id || (rack_timing && nozzle_change);
-    const bool nozzle_in_extruder_change = !rack_timing && nozzle_change;
+    // Swapping rack hotends is a tool change. The filament is unloaded and loaded only if the hotend is empty or held another one.
+    const bool nozzle_change             = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
+    const bool extruder_change           = new_extruder_id != old_extruder_id || (m_handle_hotend_as_extruder && nozzle_change);
+    const bool nozzle_in_extruder_change = !m_handle_hotend_as_extruder && nozzle_change;
     const bool filament_in_nozzle_change = new_filament_id != old_filament_in_nozzle;
 
     // Orca: attribute the accumulated volume usage to the OLD extruder before switching state. Unlike
@@ -8306,26 +8427,46 @@ void GCodeProcessorResult::ObjectMass::transform(const Transform3d &trafo)
         box.translate(translation);
 }
 
-void GCodeProcessor::add_object_mass(int filament_id, float volume)
+void GCodeProcessor::store_mass(int filament_id, float volume)
 {
+    if (m_skip_masses)
+        return;
     // Skirt, prime tower and custom G-code belong to no object.
     const ExtrusionRole role = m_extrusion_role;
     if (volume <= 0.f || role == erNone || role == erSkirt || role == erWipeTower || role == erCustom || role == erMixed)
         return;
 
     const bool   has_density = size_t(filament_id) < m_result.filament_densities.size() && m_result.filament_densities[filament_id] > 0.f;
-    const double mass        = double(volume) * (has_density ? m_result.filament_densities[filament_id] : DEFAULT_FILAMENT_DENSITY);
+    ExtrusionMass extrusion;
+    extrusion.mass   = double(volume) * (has_density ? m_result.filament_densities[filament_id] : DEFAULT_FILAMENT_DENSITY);
     // In the frame of the stored moves, the bead's center half its height below the nozzle, from the move's start to its end.
     const Vec3d half_height = 0.5 * double(m_height) * Vec3d::UnitZ();
     const Vec3d offset      = Vec3d(m_x_offset, m_y_offset, -m_z_offset) - half_height + m_extruder_offsets[filament_id].cast<double>();
-    const Vec3d start       = Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + offset;
-    const Vec3d end         = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + offset;
+    extrusion.start  = Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + offset;
+    extrusion.end    = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + offset;
+    extrusion.volume = volume;
+    extrusion.height = m_height;
+    extrusion.role   = role;
+    extrusion.layer  = std::max<unsigned int>(1, m_layer_id) - 1;
+    if (m_pending_masses != nullptr)
+        m_pending_masses->emplace_back(extrusion);
+    else
+        add_mass(extrusion);
+}
+
+void GCodeProcessor::add_mass(const ExtrusionMass& extrusion)
+{
+    const ExtrusionRole role        = extrusion.role;
+    const Vec3d&        start       = extrusion.start;
+    const Vec3d&        end         = extrusion.end;
+    const double        mass        = extrusion.mass;
+    const Vec3d         half_height = 0.5 * double(extrusion.height) * Vec3d::UnitZ();
     // The second moments of a uniform segment, m (2 s s^T + s e^T + e s^T + 2 e e^T) / 6: its diagonal, and the entries for
     // the axis pairs xy, xz and yz.
     const auto lhs = [](const Vec3d &v) { return Vec3d(v.x(), v.x(), v.y()); };
     const auto rhs = [](const Vec3d &v) { return Vec3d(v.y(), v.z(), v.z()); };
     const GCodeProcessorResult::ObjectMass::Sum sum{
-        mass, double(volume), 0.5 * mass * (start + end),
+        mass, double(extrusion.volume), 0.5 * mass * (start + end),
         mass / 3. * (start.cwiseProduct(start) + start.cwiseProduct(end) + end.cwiseProduct(end)),
         mass / 6. * (2. * lhs(start).cwiseProduct(rhs(start)) + lhs(start).cwiseProduct(rhs(end)) + lhs(end).cwiseProduct(rhs(start)) +
                      2. * lhs(end).cwiseProduct(rhs(end))) };
@@ -8342,7 +8483,7 @@ void GCodeProcessor::add_object_mass(int filament_id, float volume)
         belt_extent.merge(belt_start.cwiseMax(belt_end) + belt_half_height);
     }
     const bool   part  = role != erBrim && !is_support(role);
-    const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
+    const size_t layer = extrusion.layer;
 
     m_result.plate_mass.add(sum, extent, belt_extent, layer);
     // The brim belongs to the plate alone.
@@ -8563,11 +8704,11 @@ float GCodeProcessor::calc_vmax_junction_deviation(const TimeBlock& block, const
         if (sin_half < 1.0 && cos_half > 0.0) {
             const double radius = sin_half / (1.0 - sin_half);
             const double half_tan = 0.5 * sin_half / cos_half;
-            limit = std::min({limit,
-                radius * block.junction_deviation * block.acceleration,
-                radius * previous.junction_deviation * previous.acceleration,
-                half_tan * block.distance * block.acceleration,
-                half_tan * previous.distance * previous.acceleration});
+            // Not the std::min of a list, a library call with MSVC.
+            limit = std::min(limit, radius * block.junction_deviation * block.acceleration);
+            limit = std::min(limit, radius * previous.junction_deviation * previous.acceleration);
+            limit = std::min(limit, half_tan * block.distance * block.acceleration);
+            limit = std::min(limit, half_tan * previous.distance * previous.acceleration);
         }
         return std::sqrt(limit);
     }
@@ -8639,7 +8780,7 @@ Vec3f GCodeProcessor::get_xyz_max_jerk(PrintEstimatedStatistics::ETimeMode mode)
     float jz = 0.0f;
     const float jd = get_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, id);
 
-    // Classic Jerk: Junction Deviation is only supported by Marlin firmware when using a JD value grater than 0.
+    // Classic Jerk: Junction Deviation is only supported by Marlin firmware when using a JD value greater than 0.
     if (m_flavor != gcfMarlinFirmware || jd <= 0.0f)
     {
         jx = get_option_value(m_time_processor.machine_limits.machine_max_jerk_x, id);
@@ -8770,18 +8911,18 @@ void GCodeProcessor::process_filaments(CustomGCode::Type code)
 void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type, bool is_final)
 {
     // calculate times
-    std::vector<TimeMachine::ActualSpeedMove> actual_speed_moves;
     for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
         TimeMachine& machine = m_time_processor.machines[i];
         machine.klipper = m_flavor == gcfKlipper;
         machine.calculate_time(m_result, static_cast<PrintEstimatedStatistics::ETimeMode>(i), keep_last_n_blocks, additional_time, target_move_type, is_final);
-        if (static_cast<PrintEstimatedStatistics::ETimeMode>(i) == PrintEstimatedStatistics::ETimeMode::Normal)
-            actual_speed_moves = std::move(machine.actual_speed_moves);
     }
+    // Only filled for the normal mode, and cleared below to reuse its memory.
+    std::vector<TimeMachine::ActualSpeedMove>& actual_speed_moves =
+        m_time_processor.machines[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].actual_speed_moves;
 
     // actual_speed_moves holds, per block in move order, the moves to insert before the block's move and then an
     // entry without a position for that move; positioned entries after the last such entry are dropped.
-    std::vector<GCodeProcessorResult::MoveVertex>& moves = result.moves;
+    GCodeProcessorResult::Moves& moves = result.moves;
     size_t inserted_actual_speed_moves_count = 0;
     size_t kept                              = 0;
     size_t group_start                       = 0;
@@ -8804,19 +8945,26 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
     }
     actual_speed_moves.erase(actual_speed_moves.begin() + kept, actual_speed_moves.end());
 
-    // Walks the blocks back to front, so each shifted move is moved once, into its final slot.
-    size_t read  = moves.size(); // one past the last move not yet placed
-    moves.resize(moves.size() + inserted_actual_speed_moves_count);
-    size_t write = moves.size(); // one past the last free slot
+    // Walks the blocks back to front, so each shifted move is moved once, into its final slot. Those past the end of the
+    // list are added at the end, which saves constructing empty moves there first.
+    const size_t old_size = moves.size();
+    size_t read  = old_size; // one past the last move not yet placed
+    size_t write = old_size + inserted_actual_speed_moves_count; // one past the last free slot
+    if (m_moves_past_end.size() < inserted_actual_speed_moves_count)
+        m_moves_past_end.resize(inserted_actual_speed_moves_count);
+    const auto place = [this, &moves, &write, old_size](const GCodeProcessorResult::MoveVertex& move) {
+        --write;
+        (write < old_size ? moves[write] : m_moves_past_end[write - old_size]) = move;
+    };
     m_actual_speed_id_map.clear();
     size_t entry = actual_speed_moves.size();
     while (entry > 0) {
         const unsigned int block_id = actual_speed_moves[--entry].move_id;
         assert(block_id < read);
         while (read > block_id + 1)
-            moves[--write] = moves[--read];
+            place(moves[--read]);
         const GCodeProcessorResult::MoveVertex block_move = moves[--read];
-        moves[--write] = block_move;
+        place(block_move);
         m_actual_speed_id_map.emplace_back(block_id, (unsigned int)write);
         for (; entry > 0 && actual_speed_moves[entry - 1].position.has_value(); --entry) {
             const TimeMachine::ActualSpeedMove& it = actual_speed_moves[entry - 1];
@@ -8824,18 +8972,20 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
             new_move.time = { 0.0f, 0.0f };
             new_move.position = *it.position;
             new_move.actual_feedrate = it.actual_feedrate;
-            new_move.delta_extruder = *it.delta_extruder;
-            new_move.feedrate = *it.feedrate;
-            new_move.width = *it.width;
-            new_move.height = *it.height;
-            new_move.mm3_per_mm = *it.mm3_per_mm;
-            new_move.fan_speed = *it.fan_speed;
-            new_move.temperature = *it.temperature;
+            new_move.delta_extruder = it.delta_extruder;
+            new_move.feedrate = it.feedrate;
+            new_move.width = it.width;
+            new_move.height = it.height;
+            new_move.mm3_per_mm = it.mm3_per_mm;
+            new_move.fan_speed = it.fan_speed;
+            new_move.temperature = it.temperature;
             new_move.internal_only = true;
-            moves[--write] = new_move;
+            place(new_move);
         }
     }
     assert(read == write);
+    moves.insert(moves.end(), m_moves_past_end.begin(), m_moves_past_end.begin() + inserted_actual_speed_moves_count);
+    actual_speed_moves.clear();
 
     // synchronize blocks' move_ids with after moves for actual speed insertion
     std::reverse(m_actual_speed_id_map.begin(), m_actual_speed_id_map.end());

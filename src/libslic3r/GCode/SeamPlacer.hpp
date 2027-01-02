@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -168,7 +170,12 @@ public:
   // change the Print: the caller issues the warning where a print step is active (G-code export).
   const std::string &precise_seam_warning() const { return m_precise_seam_warning; }
 
-  void place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos, float& overhang) const;
+  // Outer walls whose seam was already placed, and whether the last wall printed on each runs counter-clockwise.
+  using PlacedOuterWalls = std::unordered_map<const SeamPlacerImpl::Perimeter*, bool>;
+
+  // next_loop is the wall printed after this one, if it is a loop.
+  void place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos, float& overhang,
+                  PlacedOuterWalls &placed_outer_walls, const ExtrusionLoop *next_loop = nullptr) const;
 private:
   std::string m_precise_seam_warning;
 
@@ -179,9 +186,12 @@ private:
   void calculate_overhangs_and_layer_embedding(const PrintObject *po);
   void align_seam_points(const PrintObject *po, const SeamPlacerImpl::SeamComparator &comparator,
                          const std::function<void()> &throw_if_canceled);
+  // Results of find_next_seam_in_layer() by layer, point, direction and search radius, shared by the alternative string starts.
+  using NextSeams = std::map<std::tuple<size_t, size_t, int, float>, std::optional<std::pair<size_t, size_t>>>;
   std::vector<std::pair<size_t, size_t>> find_seam_string(const PrintObject *po,
                                                           std::pair<size_t, size_t> start_seam,
                                                           const SeamPlacerImpl::SeamComparator &comparator,
+                                                          NextSeams &next_seams,
                                                           const SeamContour::Resolver *contours = nullptr) const;
   std::optional<std::pair<size_t, size_t>> find_next_seam_in_layer(
       const std::vector<PrintObjectSeamData::LayerSeams> &layers,

@@ -76,6 +76,7 @@
 #include "fast_float/fast_float.h"
 
 #include "DeviceCore/DevFilaSystem.h"
+#include "DeviceCore/DevFilamentBoxHeater.h"
 #include "DeviceCore/DevFilaSwitch.h"
 #include "DeviceCore/DevExtensionTool.h"
 #include "DeviceCore/DevExtruderSystem.h"
@@ -125,15 +126,6 @@ float string_to_float(const std::string& str_value) {
     float value = 0.0;
     fast_float::from_chars(str_value.c_str(), str_value.c_str() + str_value.size(), value);
     return value;
-}
-
-int get_tray_id_by_ams_id_and_slot_id(int ams_id, int slot_id)
-{
-    if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-        return ams_id;
-    } else {
-        return ams_id * 4 + slot_id;
-    }
 }
 
 namespace {
@@ -214,7 +206,7 @@ wxString Slic3r::get_stage_string(int stage)
     case 16:
         return _L("Paused by the user");
     case 17:
-        return _L("Pause (front cover fall off)");
+        return _L("Pause (front cover fell off)");
     case 18:
         return _L("Calibrating the micro lidar");
     case 19:
@@ -274,9 +266,9 @@ wxString Slic3r::get_stage_string(int stage)
     case 46:
         return _L("Calibrating BirdsEye Camera");
     case 47:
-        return _L("Auto bed leveling -phase 1");
+        return _L("Auto bed leveling - phase 1");
     case 48:
-        return _L("Auto bed leveling -phase 2");
+        return _L("Auto bed leveling - phase 2");
     case 49:
         return _L("Heating chamber");
     case 50:
@@ -297,8 +289,48 @@ wxString Slic3r::get_stage_string(int stage)
         return _L("Measuring Surface");
     case 58:
         return _L("Thermal Preconditioning for first layer optimization");
+    case 59:
+        return _L("Homing Blade Holder");
+    case 60:
+        return _L("Calibrating Camera Offset");
+    case 61:
+        return _L("Calibrating Blade Holder Position");
+    case 62:
+        return _L("Hotend Pick and Place Test");
+    case 63:
+        return _L("Waiting for the Chamber temperature to equalize");
+    case 64:
+        return _L("Preparing Hotend");
     case 65:
         return _L("Calibrating the detection position of nozzle clumping"); // N7
+    case 66:
+        return _L("Purifying the chamber air");
+    case 67:
+        return _L("Measuring Rotary Attachment");
+    case 68:
+        return _L("The toolhead moves above the purge chute");
+    case 69:
+        return _L("Cooling down the nozzle");
+    case 70:
+        return _L("The toolhead moves to the center of the heatbed");
+    case 71:
+        return _L("Active Arc Fitting");
+    case 72:
+        return _L("Hotend Type Detection");
+    case 73:
+        return _L("Build plate alignment detection");
+    case 74:
+        return _L("Heatbed surface foreign object detection");
+    case 75:
+        return _L("Heatbed underside foreign object detection");
+    case 76:
+        return _L("Pre-extrusion before printing");
+    case 77:
+        return _L("Preparing AMS");
+    case 82:
+        // Not named by Bambu. The H3C reports it before Flow Dynamics calibration lines: a timed
+        // countdown with the nozzle and bed held at a fixed temperature and the toolhead still.
+        return _L("Waiting for temperatures to settle");
     default:
         BOOST_LOG_TRIVIAL(info) << "stage = " << stage;
     }
@@ -405,6 +437,14 @@ static wxString _generate_nozzle_id(NozzleVolumeType nozzle_type, const std::str
         nozzle_id += "H";
         break;
     }
+    case NozzleVolumeType::nvtTPUHighFlow: {
+        nozzle_id += "U";
+        break;
+    }
+    case NozzleVolumeType::nvtTPU285: {
+        nozzle_id += "T";
+        break;
+    }
     case NozzleVolumeType::nvtE3DHighFlow: {
         nozzle_id += "B";
         break;
@@ -430,6 +470,10 @@ NozzleVolumeType convert_to_nozzle_type(const std::string &str)
         res = NozzleVolumeType::nvtStandard;
     else if (str[1] == 'H')
         res = NozzleVolumeType::nvtHighFlow;
+    else if (str[1] == 'U')
+        res = NozzleVolumeType::nvtTPUHighFlow;
+    else if (str[1] == 'T')
+        res = NozzleVolumeType::nvtTPU285;
     else if (str[1] == 'B')
         res = NozzleVolumeType::nvtE3DHighFlow;
     return res;
@@ -1404,7 +1448,7 @@ bool MachineObject::canEnableTimelapse(wxString &error_message) const
         } else if (m_storage->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL) {
             error_message = _L("Timelapse is not supported while the storage is unavailable.");
         } else if (m_storage->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_READONLY) {
-            error_message = _L("Timelapse is not supported while the storage is readonly.");
+            error_message = _L("Timelapse is not supported while the storage is read-only.");
         }
 
         return false;
@@ -1740,6 +1784,17 @@ int MachineObject::command_set_chamber(int temp)
     return this->publish_json(j, 1);
 }
 
+int MachineObject::command_set_filament_box(int id, int temp)
+{
+    json j;
+    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+    j["print"]["command"]     = "set_filament_box_temp";
+    j["print"]["id"]          = id;
+    j["print"]["temp"]        = temp;
+
+    return this->publish_json(j, 1);
+}
+
 bool MachineObject::resume_only_at_printer() const
 {
     return jobState_ > 1;
@@ -1748,7 +1803,7 @@ bool MachineObject::resume_only_at_printer() const
 int MachineObject::check_resume_condition()
 {
     if (resume_only_at_printer()) {
-        GUI::wxGetApp().show_dialog(_L("To ensure your safety, certain processing tasks (such as laser) can only be resumed on printer."));
+        GUI::wxGetApp().show_dialog(_L("To ensure your safety, certain processing tasks (such as laser) can only be resumed on the printer."));
         return 1;
     }
     return 0;
@@ -3449,7 +3504,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                 }
                             } else {
                                 if (jj["errno"].get<int>() == -2) {
-                                    wxString text = _L("The current chamber temperature or the target chamber temperature exceeds 45\u2103. In order to avoid extruder clogging, low temperature filament(PLA/PETG/TPU) is not allowed to be loaded.");
+                                    wxString text = _L("The current chamber temperature or the target chamber temperature exceeds 45\u2103. In order to avoid extruder clogging, low temperature filament (PLA/PETG/TPU) is not allowed to be loaded.");
                                     GUI::wxGetApp().push_notification(this, text);
                                 }
                             }
@@ -3462,7 +3517,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                         if (jj["errno"].is_number()) {
                             wxString text;
                             if (jj["errno"].get<int>() == -2) {
-                                 text = _L("Low temperature filament(PLA/PETG/TPU) is loaded in the extruder. In order to avoid extruder clogging, it is not allowed to set the chamber temperature.");
+                                 text = _L("Low temperature filament (PLA/PETG/TPU) is loaded in the extruder. In order to avoid extruder clogging, it is not allowed to set the chamber temperature.");
                             }
                             else if (jj["errno"].get<int>() == -4) {
                                  text = _L("When you set the chamber temperature below 40\u2103, the chamber temperature control will not be activated, "
@@ -3762,6 +3817,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
                         }
                         m_agent_toolheads = std::move(toolheads);
+                        m_filament_box_heaters = DevFilamentBoxHeater::Parse(jj);
 
                         if (jj.contains("chamber_temper")) {
                             if (jj["chamber_temper"].is_number()) {
@@ -4625,6 +4681,10 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                     get_flexible_float(*it, "k_value", pa_calib_result.k_value);
                                     get_flexible_float(*it, "n_coef", pa_calib_result.n_coef);
 
+                                    const bool valid = check_pa_result_validation(pa_calib_result);
+                                    if (valid)
+                                        pa_calib_tab_unfiltered.push_back(pa_calib_result);
+
                                     // full-table request: keep only the rows for the nozzle diameter (and extruder) the caller asked for
                                     if (pa_calib_tab_filter_dia > 0.0f) {
                                         const float dia_diff = pa_calib_result.nozzle_diameter - pa_calib_tab_filter_dia;
@@ -4634,7 +4694,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                     if (pa_calib_tab_filter_ext >= 0 && pa_calib_result.extruder_id != pa_calib_tab_filter_ext)
                                         continue;
 
-                                    if (check_pa_result_validation(pa_calib_result))
+                                    if (valid)
                                         pa_calib_tab.push_back(pa_calib_result);
                                     else {
                                         BOOST_LOG_TRIVIAL(info) << "pa result is invalid";
@@ -4740,7 +4800,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                 }
 
                                 if (this->is_support_new_auto_cali_method)
-                                    pa_calib_result.tray_id = get_tray_id_by_ams_id_and_slot_id(pa_calib_result.ams_id, pa_calib_result.slot_id);
+                                    pa_calib_result.tray_id = m_fila_system->GetCalibrationTrayId(pa_calib_result.ams_id, pa_calib_result.slot_id);
                                 else
                                     pa_calib_result.tray_id = (*it)["tray_id"].get<int>();
 

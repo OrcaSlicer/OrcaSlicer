@@ -8,6 +8,7 @@
 #include "CameraPopup.hpp"
 #include "GUI.hpp"
 #include "ThermalPreconditioningDialog.hpp"
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <string>
 #include <vector>
 #include <set>
@@ -47,7 +48,10 @@
 #include "WebMediaController.hpp"
 #include "AMSSetting.hpp"
 #include "Calibration.hpp"
+#include "CalibrationRegistry.hpp"
 #include "CalibrationWizardPage.hpp"
+#include <wx/dialog.h>
+#include <wx/weakref.h>
 #include "PrintOptionsDialog.hpp"
 #include "SafetyOptionsDialog.hpp"
 #include "AMSMaterialsSetting.hpp"
@@ -398,6 +402,8 @@ public:
     // The estimated end time, or a status such as "Finished", under the progress bar.
     void update_end_time(const wxString& text);
     void show_layers_num(bool show) { m_staticText_layers->Show(show); }
+    // The time left and the finish time; a rack calibration hides them, as the slicer cannot estimate the printer's own steps.
+    void show_time_left(bool show) { m_staticText_progress_left->Show(show); m_staticText_progress_end->Show(show); }
     void update_layers_num(bool show, wxString num = wxEmptyString);
     void show_priting_use_info(bool show, wxString time = wxEmptyString, wxString weight = wxEmptyString);
     void show_profile_info(bool show, wxString profile = wxEmptyString);
@@ -556,6 +562,10 @@ protected:
     int             m_temp_bed_timeout {0};
     TempInput *     m_tempCtrl_chamber;
     int             m_temp_chamber_timeout {0};
+    // The filament box heater of a printer agent other than Bambu's, shown only while the printer reports one
+    StaticLine*     m_line_filament_box{nullptr};
+    TempInput*      m_tempCtrl_filament_box{nullptr};
+    int             m_temp_filament_box_timeout{0};
     FanSwitchButton *m_switch_nozzle_fan;
     int             m_switch_nozzle_fan_timeout{0};
     FanSwitchButton *m_switch_printing_fan;
@@ -706,8 +716,36 @@ class StatusPanel : public StatusBasePanel
 {
 private:
     friend class MonitorPanel;
+    struct DeviceDialogSlot
+    {
+        CalibrationEntryHandle entry;
+        wxWeakRef<wxDialog>    dialog;
+        bool                   dispatching{false};
+        bool                   updating{false};
+    };
+
+    class DeviceDialogGuard
+    {
+    public:
+        DeviceDialogGuard(StatusPanel* owner, bool activation, const std::string& calibration_id);
+        ~DeviceDialogGuard();
+        StatusPanel* owner() const;
+
+    private:
+        wxWeakRef<wxWindow> panel;
+        bool                activation{false};
+        std::string         m_calibration_id;
+    };
+
     void wire_controls();
     bool load_thumbnail_from_url(const wxString &url, MachineObject *obj);
+    wxDialog* ensure_device_dialog(DeviceDialogSlot& slot, const CalibrationEntryHandle& entry, wxWindow* parent,
+                                   const DeviceDialogGuard& guard);
+    void update_device_dialog(DeviceDialogSlot& slot, MachineObject* machine, const std::string& calibration_id);
+    bool activate_hardware_calibration(CalibrationEntryHandle entry);
+    bool activate_extrusion_calibration(CalibrationEntryHandle entry);
+    void retire_removed_device_dialogs();
+    void schedule_device_dialog_retirement();
 
 protected:
     std::shared_ptr<SliceInfoPopup> m_slice_info_popup;
@@ -716,10 +754,11 @@ protected:
     std::set<int> rated_model_id;
     AMSSetting *m_ams_setting_dlg{nullptr};
     PrinterPartsDialog*  print_parts_dlg { nullptr };
-    PrintOptionsDialog*  print_options_dlg { nullptr };
-    SafetyOptionsDialog* safety_options_dlg { nullptr };
-    CalibrationDialog*   calibration_dlg {nullptr};
-    AMSMaterialsSetting *m_filament_setting_dlg{nullptr};
+    PrintOptionsDialog*     print_options_dlg { nullptr };
+    SafetyOptionsDialog*    safety_options_dlg { nullptr };
+    std::map<std::string, DeviceDialogSlot> m_device_calibration_dialogs;
+    CalibrationSubscription                 m_device_calibration_subscription;
+    AMSMaterialsSetting*                    m_filament_setting_dlg{nullptr};
 
     DeviceErrorDialog* m_print_error_dlg = nullptr;
     SecondaryCheckDialog* abort_dlg = nullptr;
@@ -730,8 +769,7 @@ protected:
 
     FanControlPopupNew* m_fan_control_popup{nullptr};
 
-    ExtrusionCalibration *m_extrusion_cali_dlg{nullptr};
-    PartSkipDialog       *m_partskip_dlg{nullptr};
+    PartSkipDialog*         m_partskip_dlg{nullptr};
 
     wxString     m_request_url;
     bool         m_start_loading_thumbnail = false;
@@ -748,7 +786,6 @@ protected:
     wxWebRequest web_request;
     bool bed_temp_input    = false;
     bool nozzle_temp_input = false;
-    bool cham_temp_input   = false;
     bool request_model_info_flag = false;
     int speed_lvl = 1; // 0 - 3
     int speed_lvl_timeout {0};
@@ -798,7 +835,8 @@ protected:
     void on_nozzle_temp_kill_focus(wxFocusEvent &event);
     void on_nozzle_temp_set_focus(wxFocusEvent &event);
     void on_set_nozzle_temp(int nozzle_id);
-    void on_set_chamber_temp();
+    void on_set_chamber_temp(long chamber_temp);
+    void on_set_filament_box_temp(long temp);
 
     /* extruder apis */
     void on_ams_load(SimpleEvent &event);
@@ -825,8 +863,6 @@ protected:
     void on_ams_retry(wxCommandEvent &event);
 
     void on_fan_changed(wxCommandEvent& event);
-    void on_cham_temp_kill_focus(wxFocusEvent& event);
-    void on_cham_temp_set_focus(wxFocusEvent& event);
     void on_switch_speed(wxCommandEvent& event);
     void on_lamp_switch(wxCommandEvent &event);
     void on_printing_fan_switch(wxCommandEvent &event);
@@ -889,6 +925,8 @@ protected:
     static bool shows_toolhead_list(const MachineObject* obj);
     // Returns whether the layout changed
     bool update_toolhead_temps(MachineObject* obj);
+    // Returns whether the layout changed
+    bool update_filament_box_temp(MachineObject* obj);
     void update_generic_nozzle_selector(MachineObject* obj);
     void clear_toolhead_controls();
     void on_set_toolhead_temp(int toolhead_id);

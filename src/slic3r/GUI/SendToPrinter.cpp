@@ -285,7 +285,7 @@ void SendToPrinterDialog::on_rename_enter()
 }
 
 SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
-    : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Send to Printer storage"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
+    : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Send to printer storage"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
     , m_plater(plater), m_export_3mf_cancel(false)
 {
 #ifdef __WINDOWS__
@@ -1687,14 +1687,14 @@ void SendToPrinterDialog::set_default()
     wxString   time;
     PartPlate *plate = m_plater->get_partplate_list().get_curr_plate();
     if (plate) {
-        if (plate->get_slice_result()) { time = wxString::Format("%s", short_time(get_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time))); }
+        if (plate->get_slice_result()) { time = from_u8(get_short_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time, localized_time_units())); }
     }
 
     char weight[64];
     if (wxGetApp().app_config->get("use_inches") == "1") {
-        ::sprintf(weight, "%.2f oz", aprint_stats.total_weight*0.035274); // ORCA remove spacing before text
+        ::sprintf(weight, "%.2f%s", aprint_stats.total_weight * 0.035274, L_CONTEXT("oz", "ounce")); // ORCA remove spacing before text
     }else{
-        ::sprintf(weight, "%.2f g", aprint_stats.total_weight); // ORCA remove spacing before text
+        ::sprintf(weight, "%.2f%s", aprint_stats.total_weight, L_CONTEXT("g", "gram")); // ORCA remove spacing before text
     }
 
     m_stext_time->SetLabel(time);

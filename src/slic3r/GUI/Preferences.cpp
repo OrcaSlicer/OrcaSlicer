@@ -2159,7 +2159,7 @@ void PreferencesDialog::create_items()
     /////////////////////////////////////
     g_sizer = add_tab(PreferencesTab::Control, _L("Control"));
 
-    //// CONTROL > Camera
+    //// CONTROL > Camera, Infill rotation template
     add_preference_rows(g_sizer, "control");
 
     //// CONTROL > Keyboard
@@ -2642,7 +2642,7 @@ wxBoxSizer* PreferencesDialog::create_debug_page()
                     agent->set_country_code(country_code);
                 }
                 ConfirmBeforeSendDialog confirm_dlg(this, wxID_ANY, _L("Warning"), ConfirmBeforeSendDialog::VisibleButtons::ONLY_CONFIRM);  // ORCA VisibleButtons instead ButtonStyle 
-                confirm_dlg.update_text(_L("Cloud environment switched; please login again!"));
+                confirm_dlg.update_text(_L("Cloud environment switched; please log in again!"));
                 confirm_dlg.on_show();
             }
 

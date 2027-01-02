@@ -86,6 +86,8 @@ public:
 
     // Print Job Operations
     bool supports_upload_directories() const override { return true; }
+    // The real upload goes over HTTP and reports a wrong address or API key itself
+    bool requires_upload_check() const override { return false; }
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -137,6 +139,26 @@ public:
                                               const std::string&           chamber_sensor = {},
                                               MoonrakerToolSelectTracker*  tool_select    = nullptr,
                                               std::optional<double>        estimated_time = std::nullopt);
+    // A Klipper heater whose target temperature the Device tab sets
+    struct DeviceHeater
+    {
+        std::string object;       // Klipper object (full name, "heater_generic chamber"), or empty for none
+        int         max_temp = 0; // the highest target it takes
+        int         min_temp = 0; // the lowest target it takes, besides the 0 that turns it off
+        std::string gcode;        // sets it when followed by the target ("M141 S"), or empty for SET_HEATER_TEMPERATURE
+    };
+    // The status report's "filament_box_heaters" from the cached Klipper heaters: those the printer has, each with its
+    // index in `heaters` as id. `status` keeps the last values of a heater that is gone, so `objects`, the printer's
+    // current ones, decides; an empty `objects` (the object list could not be read) leaves it to `status`.
+    static nlohmann::json filament_box_report(const nlohmann::json&            status,
+                                              const std::set<std::string>&     objects,
+                                              const std::vector<DeviceHeater>& heaters);
+    // The status report's fields that show the chamber's target temperature and let the Device tab set it, or that stop it
+    // while the printer does not have the heater. Empty for an agent without one.
+    static nlohmann::json chamber_heater_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater);
+    // The lowest target besides 0 that Klipper takes for a heater, from configfile's "settings": the higher of min_temp and
+    // the target_min_temp of Qidi's Klipper, never below 0. 0 when they are not there.
+    static int heater_min_target(const nlohmann::json& settings, const std::string& object);
     // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
     static int speed_percent_for_level(int level);
     // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
@@ -145,6 +167,9 @@ public:
     static int speed_level_for_factor(double speed_factor);
     // The URL of the largest thumbnail in a /server/files/metadata answer for a file in the gcodes root, or empty
     static std::string thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename);
+    // Those of `names` that `status` holds, or null when it lacks one that `available` lists or holds none of them. An empty
+    // `available` (the object list could not be read) asks only for what `status` holds.
+    static nlohmann::json pick_objects(const nlohmann::json& status, const std::set<std::string>& available, const std::set<std::string>& names);
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);
@@ -153,8 +178,15 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
-    // Reads the filament slots from lane_data alone. False when no lane there holds filament.
-    bool fetch_lane_filament_info();
+    // Reads the filament slots from a lane_data answer alone. False, with no lane extruders kept, when no lane there holds
+    // filament.
+    bool apply_lane_filament_info(const nlohmann::json& lane_data);
+    // GETs the lane_data database item, giving up once `cancelled` returns true. `lane_data` is null when the printer has
+    // none, as without AFC; false, also with null, when it could not be read.
+    bool fetch_lane_data(const std::string&           base_url,
+                         const std::string&           api_key,
+                         const std::function<bool()>& cancelled,
+                         nlohmann::json&              lane_data) const;
 
     struct MoonrakerDeviceInfo
     {
@@ -182,6 +214,7 @@ protected:
         std::chrono::milliseconds heartbeat{std::chrono::seconds(10)};      // Silence before the cached status is sent again
         std::chrono::milliseconds reconnect_delay{std::chrono::seconds(1)}; // First wait, doubling per consecutive failure up to 32x
         std::chrono::milliseconds storage_check{std::chrono::seconds(30)};  // How often the free space of the gcodes root is re-read
+        std::chrono::milliseconds filament_retry{std::chrono::seconds(10)}; // Wait before a failed lane_data read is tried again
     } ws_timings;
 
     // Tray data for AMS payload building
@@ -203,6 +236,8 @@ protected:
     // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
     // material among `filaments` when given. False when the response lists no lane.
     static bool parse_lane_data(const nlohmann::json& json, const PresetCollection* filaments, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // The lanes of a lane_data answer when one of them holds filament, which then describe the printer's filament
+    static bool lane_filament_trays(const nlohmann::json& lane_data, const PresetCollection* filaments, std::vector<AmsTrayData>& lanes, int& max_lane_index);
     // Keeps the extruder of each lane for material_units(), which reports no unit without lanes.
     void store_lane_extruders(const std::vector<AmsTrayData>& lanes);
 
@@ -235,11 +270,29 @@ protected:
                                                   const std::function<bool()>& cancelled) const;
     // Takes the cameras a connection found, keeping the user's camera selected when it is among them
     void set_cameras(std::vector<CameraInfo> found);
+    // JSON-RPC requests (method and params) to send over the status websocket now. Asked after every message the stream
+    // reads, which is at least every second while Moonraker sends its notify_proc_stat_update.
+    virtual std::vector<nlohmann::json> take_ws_requests() { return {}; }
+    // Klipper objects that describe the loaded filament: subscribed, and a change re-reads the filament info
+    virtual std::set<std::string> filament_objects() const { return {}; }
+    // Re-reads the filament info after a filament object changed, on the UI thread, from `lane_data` (read by the status
+    // stream, null when the printer has none) and the status stream's cache. Never asks the printer.
+    virtual void refresh_filament_info(const nlohmann::json& /*lane_data*/) {}
+    // A new status stream connection is about to subscribe; stream thread only
+    virtual void on_status_stream_connected() {}
+    // The status stream's copy of those of `names` the printer has, or null until it reported each of them
+    nlohmann::json cached_objects(const std::set<std::string>& names) const;
     // The Klipper object (full name) the Device tab switches as the chamber light: an LED ("led chamber") or an output
     // pin ("output_pin caselight"); empty for none
     virtual std::string chamber_light() const { return {}; }
     // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
     virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
+    // The heaters of the printer's chamber and filament boxes, which the Device tab sets while the printer has them. The
+    // chamber's min_temp is read from the printer.
+    virtual DeviceHeater              chamber_heater() const { return {}; }
+    virtual std::vector<DeviceHeater> filament_box_heaters() const { return {}; }
+    // Sets the target of a heater the Device tab controls; refused unless 0 or min_temp..max_temp
+    int set_device_heater(const std::string& dev_id, const DeviceHeater& heater, const nlohmann::json& temp);
     // Starts the print of a file already uploaded to the gcodes root
     virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
     // Whether the printer prints a .gcode.3mf bundle as is (its use_3mf option)
@@ -278,18 +331,25 @@ protected:
     // Map filament type to OrcaFilamentLibrary preset ID for AMS sync compatibility
     static std::string map_filament_type_to_generic_id(const std::string& filament_type);
 
+    // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true. `http_status`, when
+    // given, is set to the status of the answer, or 0 without one.
+    bool get_json(const std::string&           url,
+                  const std::string&           api_key,
+                  const std::function<bool()>& cancelled,
+                  nlohmann::json&              json,
+                  std::string&                 error,
+                  unsigned*                    http_status = nullptr) const;
+
 private:
     int handle_request(const std::string& dev_id, const std::string& json_str);
     int send_version_info(const std::string& dev_id);
     int send_access_code(const std::string& dev_id);
 
-    // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true
-    bool get_json(const std::string&           url,
-                  const std::string&           api_key,
-                  const std::function<bool()>& cancelled,
-                  nlohmann::json&              json,
-                  std::string&                 error) const;
     bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
+    // Reads the lowest target of the chamber heater, which stays 0 when the printer does not tell
+    void refresh_chamber_min_temp(const std::string& base_url, const std::string& api_key);
+    // chamber_heater() with the lowest target read from the printer
+    DeviceHeater connected_chamber_heater() const;
     bool fetch_has_free_storage(const std::string&           base_url,
                                 const std::string&           api_key,
                                 bool&                        has_free,
@@ -354,6 +414,10 @@ private:
     QueueOnMainFn        queue_on_main_fn;
     OnServerErrFn        on_server_err_fn;
 
+    // Reads lane_data on the stream thread, then has the live agent re-read its filament info with it on the UI thread,
+    // where the Device tab reads it. False when lane_data could not be read, which leaves the filament info as it is.
+    bool refresh_filaments_on_main(const std::string& dev_id, const std::string& base_url, const std::string& api_key);
+    bool filaments_changed = false; // a filament object changed and is not re-read yet; stream thread only
     // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
     // job_estimated_time; false when its metadata could not be read
     bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key);
@@ -379,6 +443,7 @@ private:
 
     std::atomic<int>       next_jsonrpc_id{1};
     std::set<std::string>  available_objects;  // Track for feature detection
+    int                    chamber_min_temp = 0; // The chamber heater's lowest target, read once per connection; guarded by payload_mutex
     std::atomic<bool>      has_storage{false}; // The gcodes root has free space
 
     std::atomic<bool>   ws_stop{false};

@@ -32,6 +32,7 @@
 #include <boost/chrono/duration.hpp>
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include <wx/event.h>
+#include <wx/app.h>
 #include "libslic3r/AppConfig.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -52,7 +53,7 @@ static auto     file_is_not_exists_str      = _u8L("Print file not found; please
 static auto file_over_size_str = _u8L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.");
 static auto print_canceled_str    = _u8L("Task canceled.");
 static auto send_print_failed_str = _u8L("Failed to send the print job. Please try again.");
-static auto upload_ftp_failed_str = _u8L("Failed to upload file to ftp. Please try again.");
+static auto upload_ftp_failed_str = _u8L("Failed to upload file to FTP. Please try again.");
 
 static auto     desc_network_error          = _u8L("Check the current status of the Bambu Lab server by clicking on the link above.");
 static auto     desc_file_too_large         = _u8L("The size of the print file is too large. Please adjust the file size and try again.");
@@ -63,7 +64,7 @@ static auto desc_upload_ftp_failed      = _u8L("Failed to upload print file via 
 static auto sending_over_lan_str        = _u8L("Sending print job over LAN");
 static auto sending_over_cloud_str      = _u8L("Sending print job through cloud service");
 
-static wxString wait_sending_finish         = _L("Print task sending times out.");
+static wxString wait_sending_finish         = _L("Print task sending timed out.");
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly and send the print again.");
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly.");
 
@@ -437,7 +438,26 @@ void PrintJob::process(Ctl &ctl)
     bool is_try_lan_mode = false;
     bool is_try_lan_mode_failed = false;
 
-    auto update_fn = [this, &ctl,
+    // Errors arrive on a network callback thread; marshal the UI update and, for calibration jobs,
+    // route it to the originating wizard token instead of the current tab selection.
+    auto report_error = [this, &ctl](int code, std::string error_msg, std::string extra) {
+        Plater* const plater             = m_plater;
+        const bool    is_calibration     = m_is_calibration_task;
+        const int     job_target_id      = m_calibration_job_target_id;
+        ctl.call_on_main_thread([plater, is_calibration, job_target_id, code, error_msg, extra]() {
+            if (wxTheApp == nullptr || wxGetApp().is_closing())
+                return;
+            Plater* const current_plater = wxGetApp().plater();
+            if (current_plater == nullptr || current_plater != plater)
+                return;
+            if (is_calibration)
+                current_plater->update_calibration_print_error_info(job_target_id, code, error_msg, extra);
+            else
+                current_plater->update_print_error_info(code, error_msg, extra);
+        });
+    };
+
+    auto update_fn = [this, &ctl, &report_error,
         &is_try_lan_mode,
         &is_try_lan_mode_failed,
         &msg,
@@ -481,7 +501,7 @@ void PrintJob::process(Ctl &ctl)
                         }
                         else if (stage == SendingPrintJobStage::PrintingStageFinished) {
                             msg = format(_u8L("Successfully sent. Will automatically jump to the device page in %ss"), info);
-                            if (m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
+                            if (m_is_calibration_task) {
                                 msg = format(_u8L("Successfully sent. Will automatically jump to the next page in %ss"), info);
                             }
                             ctl.clear_percent();
@@ -506,13 +526,13 @@ void PrintJob::process(Ctl &ctl)
                         //get errors
                         if (code > 100 || code < 0 || stage == SendingPrintJobStage::PrintingStageERROR) {
                             if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
-                                m_plater->update_print_error_info(code, desc_file_too_large, info);
+                                report_error(code, desc_file_too_large, info);
                             }else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST){
-                                m_plater->update_print_error_info(code, desc_fail_not_exist, info);
+                                report_error(code, desc_fail_not_exist, info);
                             }else if (code == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || code == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
-                                m_plater->update_print_error_info(code, desc_upload_ftp_failed, info);
+                                report_error(code, desc_upload_ftp_failed, info);
                             }else {
-                                m_plater->update_print_error_info(code, desc_network_error, info);
+                                report_error(code, desc_network_error, info);
                             }
                         }
                         else {
@@ -600,7 +620,7 @@ void PrintJob::process(Ctl &ctl)
         if (!wxGetApp().app_config->get("lan_mode_only").empty() && wxGetApp().app_config->get("lan_mode_only") == "1") {
 
             if (params.password.empty() || params.dev_ip.empty()) {
-                error_text = wxString::Format(_L("Access code:%s IP address:%s"), params.password, params.dev_ip);
+                error_text = wxString::Format(_L("Access code: %s IP address: %s"), params.password, params.dev_ip);
                 result = BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED;
             }
             else {
@@ -610,7 +630,7 @@ void PrintJob::process(Ctl &ctl)
                 mark_lifecycle_started();
                 result = m_agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
                 if (result < 0) {
-                    error_text = wxString::Format(_L("Access code:%s IP address:%s"), params.password, params.dev_ip);
+                    error_text = wxString::Format(_L("Access code: %s IP address: %s"), params.password, params.dev_ip);
                     // try to send with cloud
                     BOOST_LOG_TRIVIAL(warning) << "print_job: use ftp send print failed";
                 }
@@ -659,20 +679,20 @@ void PrintJob::process(Ctl &ctl)
         } else {
             switch(this->sdcard_state) {
                 case DevStorage::SdcardState::NO_SDCARD:
-                    ctl.update_status(curr_percent, _u8L("A Storage needs to be inserted before printing via LAN."));
+                    ctl.update_status(curr_percent, _u8L("A storage needs to be inserted before printing via LAN."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_ABNORMAL:
                     if(this->has_sdcard) {
                         // means the storage is abnormal but can be used option is enabled
-                        ctl.update_status(curr_percent, _u8L("Sending print job over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
+                        ctl.update_status(curr_percent, _u8L("Sending print job over LAN, but the storage in the printer is abnormal and print issues may be caused by this."));
                         mark_lifecycle_started();
                         result = m_agent->start_local_print(params, update_fn, cancel_fn);
                         break;
                     }
-                    ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending print job to printer."));
+                    ctl.update_status(curr_percent, _u8L("The storage in the printer is abnormal. Please replace it with a normal storage before sending print job to printer."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_READONLY:
-                    ctl.update_status(curr_percent, _u8L("The Storage in the printer is read-only. Please replace it with a normal Storage before sending print job to printer."));
+                    ctl.update_status(curr_percent, _u8L("The storage in the printer is read-only. Please replace it with a normal storage before sending print job to printer."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
@@ -680,7 +700,7 @@ void PrintJob::process(Ctl &ctl)
                     result = m_agent->start_local_print(params, update_fn, cancel_fn);
                     break;
                 default:
-                    ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));
+                    ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the storage status. Please try again."));
                     return;
             }
         }
@@ -724,12 +744,8 @@ void PrintJob::process(Ctl &ctl)
             evt->SetString(m_completed_evt_data);
         else
             evt->SetString(m_dev_id);
-        if (m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
-            int sel = wxGetApp().mainframe->get_calibration_curr_tab();
-            if (sel >= 0) {
-                evt->SetInt(sel);
-            }
-        }
+        if (m_is_calibration_task)
+            evt->SetInt(m_calibration_job_target_id);
         wxQueueEvent(m_plater, evt);
         m_job_finished = true;
         m_lifecycle_success = true;

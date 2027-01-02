@@ -90,6 +90,7 @@
 #define BBL_JSON_KEY_HOTEND_MODEL               "hotend_model"
 #define BBL_JSON_KEY_DEFAULT_MATERIALS          "default_materials"
 #define BBL_JSON_KEY_NOT_SUPPORT_BED_TYPE       "not_support_bed_type"
+#define BBL_JSON_KEY_DEFAULT_BED_TYPE           "default_bed_type"
 #define BBL_JSON_KEY_MODEL_ID                   "model_id"
 
 // Orca extension
@@ -160,6 +161,7 @@ public:
         std::vector<PrinterVariant> variants;
         std::vector<std::string>	default_materials;
         std::vector<std::string>    not_support_bed_types;
+        std::string                 default_bed_type;
         // Vendor & Printer Model specific print bed model & texture.
         std::string 			 	bed_model;
         std::string 				bed_texture;
@@ -179,7 +181,8 @@ public:
 
         const PrinterVariant* variant(const std::string &name) const { return const_cast<PrinterModel*>(this)->variant(name); }
 
-        // All fields, declaration order — keep in sync; bump CACHE_VERSION on change.
+        // All fields but default_bed_type (VendorCacheFile appends it), declaration order — keep in sync;
+        // bump CACHE_VERSION on change.
         template<class Archive>
         void serialize(Archive& ar)                                     // PrinterModel
         {
@@ -429,6 +432,7 @@ public:
     bool has_lidar(PresetBundle *preset_bundle);
     bool is_custom_defined();
 
+    // This preset's default_bed_type, or its printer model's when the preset sets none.
     BedType get_default_bed_type(PresetBundle *preset_bundle);
     bool has_cali_lines(PresetBundle* preset_bundle);
 
@@ -734,6 +738,9 @@ public:
     // returns true if the preset was deleted successfully.
     // When force=true, bypasses the can_overwrite() check (used for bundle preset cleanup).
     bool            delete_preset(const std::string& name, bool force = false);
+    // If delete_preset() deleted the selected preset, selects the one it inherits from, else the first visible one.
+    // Returns whether it did.
+    bool            replace_deleted_selection();
 
     // Verify and correct the sync metadata for the preset to ensure proper cloud synchronization.
     void check_and_fix_syncinfo(Preset& preset, const std::string& user_id);

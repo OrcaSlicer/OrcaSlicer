@@ -1,6 +1,7 @@
 #pragma once
 #include "libslic3r/calib.hpp"
 #include "../GUI/DeviceManager.hpp"
+#include "../GUI/DeviceCore/DevNozzleSystem.h"
 #include "../GUI/Jobs/PrintJob.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -19,14 +20,28 @@ namespace GUI {
 extern const double MIN_PA_K_VALUE;
 extern const double MAX_PA_K_VALUE;
 
+// A calibration's nozzle_pos_id for a rack (H3C) hotend is RACK_NOZZLE_POS_BASE | its 0-based rack slot.
+constexpr int RACK_NOZZLE_SLOT_MASK = 0x0f;
+inline bool is_rack_nozzle_pos(int nozzle_pos_id) { return nozzle_pos_id >= RACK_NOZZLE_POS_BASE; }
+// the 1-based hotend number the printer shows
+inline int rack_hotend_number(int nozzle_pos_id) { return (nozzle_pos_id & RACK_NOZZLE_SLOT_MASK) + 1; }
+inline bool is_high_flow_volume(NozzleVolumeType type)
+{
+    return type == NozzleVolumeType::nvtHighFlow || type == NozzleVolumeType::nvtTPUHighFlow || type == NozzleVolumeType::nvtE3DHighFlow;
+}
+
 class CalibInfo
 {
 public:
     int                                index = -1;
+    // Identifies the CalibrationWizard that started this job; 0 when there is no wizard target.
+    int                                job_target_id = 0;
     int                                extruder_id = 0;
     int                                ams_id = 0;
     int                                slot_id = 0;
     float                              nozzle_diameter = 0.0f;
+    int                                nozzle_pos_id = -1; // -1: none; 0/1: the toolhead's nozzle; 0x10 + n: rack nozzle n
+    std::string                        nozzle_sn;
     ExtruderType                       extruder_type{ExtruderType::etDirectDrive};
     NozzleVolumeType                   nozzle_volume_type;
     Calib_Params                       params;
@@ -70,7 +85,13 @@ public:
 
     static void calib_pa_pattern(const CalibInfo &calib_info, Model &model);
 
+    // calib_info sorted by object index: filament n prints the n-th selected object.
     static void set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &calib_info, DynamicPrintConfig &full_config, Model &model);
+
+    // The auto PA template for the printer, and how many of its objects each extruder has. Every slot of a
+    // direct-connected rack's AMS feeds its own hotend of the one extruder, so its template has one for each.
+    static std::string get_auto_pa_template_path(MachineObject &obj);
+    static int         get_auto_pa_object_num(MachineObject &obj);
 
     static bool calib_generic_auto_pa_cali(const std::vector<CalibInfo> &calib_info, wxString & error_message);
 
@@ -86,6 +107,8 @@ public:
     static bool is_support_auto_pa_cali(std::string filament_id);
 
     static int get_selected_calib_idx(const std::vector<PACalibResult> &pa_calib_values, int cali_idx);
+    // The saved profiles for a rack hotend's nozzle diameter and flow type, and the one in use even when it is for another.
+    static std::vector<PACalibResult> get_pa_calib_results_for_hotend(const std::vector<PACalibResult> &pa_calib_values, const DevNozzle &hotend, int used_cali_idx);
     static bool get_pa_k_n_value_by_cali_idx(const MachineObject* obj, int cali_idx, float& out_k, float& out_n);
 
     static bool validate_input_name(wxString name);

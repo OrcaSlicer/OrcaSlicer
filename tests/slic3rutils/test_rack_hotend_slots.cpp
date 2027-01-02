@@ -44,13 +44,13 @@ std::map<DevAmsSlotId, bool> slots_of(const std::vector<DevNozzleSystem::RackHot
 
 // A two-hotend rack as an H3C or P3C reports it, with its rack AMS (id 32 or 33, "info" as the printer sends it) and an
 // external spool per hotend. Hotend 1 (address 0) prints from the rack AMS's slot 0. Hotend 2 (address 1) has nothing
-// loaded, so its "snow" names no slot.
+// loaded, so its "snow" names no slot, unless hotend_2_snow gives one.
 struct TwoHotendRack
 {
     MachineObject obj{nullptr, nullptr, "test", "test_dev", "127.0.0.1"};
 
     TwoHotendRack(int rack_ams_id, const std::string &rack_ams_info, const json &extra_ams = json(), const json &bind_ams = json::array(),
-                  int hotend_1_snow = -1)
+                  int hotend_1_snow = -1, int hotend_2_snow = -1)
     {
         json device = json::parse(R"({
             "holder": { "info": 1, "info2": 16355, "pos": 2, "stat": 0 },
@@ -63,6 +63,10 @@ struct TwoHotendRack
             }
         })");
         device["nozzle"]["info"][0]["snow"]     = hotend_1_snow >= 0 ? hotend_1_snow : (rack_ams_id << 8);
+        if (hotend_2_snow >= 0) {
+            device["nozzle"]["info"][1]["snow"] = hotend_2_snow;
+            device["nozzle"]["info"][1]["stat"] = 160;
+        }
         device["nozzle"]["info"][0]["bind_ams"] = bind_ams;
         device["nozzle"]["info"][1]["bind_ams"] = bind_ams;
 
@@ -119,4 +123,24 @@ TEST_CASE("A unit bound to two rack hotends gives its trays a place of their own
     // The rack lane and the external spool share the hotend's own place.
     CHECK_FALSE(hotend_1.at({32, 0}));
     CHECK_FALSE(hotend_1.at({255, 0}));
+}
+
+TEST_CASE("A slot's hotend is the one fed from it now when a unit is bound to two", "[DevNozzleSystem][H3C]")
+{
+    // Both hotends list the extra AMS in bind_ams, and hotend 2 prints from its tray 2.
+    TwoHotendRack rack(32, "240002006", extra_ams_unit(), json::array({0}), -1, 2);
+    const DevNozzleSystem* nozzle_sys = rack.obj.GetNozzleSystem();
+
+    const auto [ams_id, slot_id, addr_id] = GENERATE(table<int, int, int>({
+        {0, 2, 1},   // feeds hotend 2
+        {0, 1, 0},   // feeds none, so the first hotend it is bound to
+        {32, 0, 0},  // the rack AMS's lanes
+        {32, 1, 1},
+        {255, 0, 0}, // the external spools
+        {254, 0, 1},
+    }));
+    CAPTURE(ams_id, slot_id);
+    const auto hotend = nozzle_sys->GetNozzleByBindSlot({ams_id, slot_id});
+    REQUIRE(hotend.has_value());
+    CHECK(hotend->GetAddrId() == addr_id);
 }

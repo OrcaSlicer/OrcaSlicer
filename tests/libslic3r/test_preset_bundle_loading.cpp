@@ -5,6 +5,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <boost/filesystem.hpp>
 #include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -1081,6 +1082,44 @@ TEST_CASE("A printer's default bed type comes from that printer and not the sele
     REQUIRE(acme != nullptr);
     CHECK(bambu->get_default_bed_type(&bundle) == btPC);
     CHECK(acme->get_default_bed_type(&bundle) == btPEI);
+}
+
+TEST_CASE("A printer uses its model's default bed type unless its preset names one", "[Preset][Bundle][Regression]")
+{
+    const auto [model_value, model_bed_type] = GENERATE(table<std::string, BedType>({
+        {R"("Textured PEI Plate")", btPTE},
+        {"4", btPTE},
+        {"null", btPEI},
+    }));
+    CAPTURE(model_value);
+
+    ScopedTemporaryDir dir;
+    const fs::path     machine = dir.path() / "Acme" / "machine";
+    fs::create_directories(machine);
+    std::ofstream((dir.path() / "Acme.json").string())
+        << R"({"version":"1.0.0","name":"Acme",)"
+        << R"("machine_model_list":[{"name":"Acme One","sub_path":"machine/model.json"}],"machine_list":[)"
+        << R"({"name":"Acme One 0.4 nozzle","sub_path":"machine/0.4.json"},)"
+        << R"({"name":"Acme One 0.6 nozzle","sub_path":"machine/0.6.json"}]})";
+    std::ofstream((machine / "model.json").string())
+        << R"({"type":"machine_model","name":"Acme One","nozzle_diameter":"0.4;0.6","default_bed_type":)" << model_value << "}";
+    std::ofstream((machine / "0.4.json").string())
+        << R"({"type":"machine","name":"Acme One 0.4 nozzle","from":"system","instantiation":"true",)"
+        << R"("printer_model":"Acme One","printer_variant":"0.4"})";
+    std::ofstream((machine / "0.6.json").string())
+        << R"({"type":"machine","name":"Acme One 0.6 nozzle","from":"system","instantiation":"true",)"
+        << R"("printer_model":"Acme One","printer_variant":"0.6","default_bed_type":"Engineering Plate"})";
+
+    PresetBundle bundle;
+    REQUIRE_NOTHROW(bundle.load_vendor_configs_from_json(dir.path().string(), "Acme", PresetBundle::LoadSystem,
+                                                         ForwardCompatibilitySubstitutionRule::EnableSilent));
+
+    Preset *model_default  = bundle.printers.find_preset("Acme One 0.4 nozzle");
+    Preset *preset_default = bundle.printers.find_preset("Acme One 0.6 nozzle");
+    REQUIRE(model_default != nullptr);
+    REQUIRE(preset_default != nullptr);
+    CHECK(model_default->get_default_bed_type(&bundle) == model_bed_type);
+    CHECK(preset_default->get_default_bed_type(&bundle) == btEP);
 }
 
 TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundle]")
@@ -3480,6 +3519,341 @@ TEST_CASE("A remembered one-filament list comes back with one filament", "[Prese
 
     CHECK(bundle.filament_presets.size() == 1);
     CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 1);
+}
+
+static void add_presets_of_one_base(PresetBundle &bundle)
+{
+    add_inmemory_preset(bundle.printers, "Base 0.4 nozzle").config.set_deserialize_strict("default_nozzle_volume_type", "Standard");
+    for (const char *name : {"Modded", "Stock"})
+        add_inmemory_preset(bundle.printers, name, "Base 0.4 nozzle").config.set_deserialize_strict("default_nozzle_volume_type", "Standard");
+}
+
+TEST_CASE("The app starts with the nozzle flow type saved for the selected printer preset, else for its base", "[Preset][Bundle]")
+{
+    const bool has_own_entry = GENERATE(false, true);
+    CAPTURE(has_own_entry);
+
+    AppConfig app_config;
+    app_config.save_nozzle_volume_types_to_config("Base 0.4 nozzle", "High Flow");
+    if (has_own_entry)
+        app_config.save_nozzle_volume_types_to_config("Stock", "Standard");
+    app_config.set("presets", PRESET_PRINTER_NAME, "Stock");
+
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.load_selections(app_config);
+
+    REQUIRE(bundle.printers.get_selected_preset_name() == "Stock");
+    CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{has_own_entry ? nvtStandard : nvtHighFlow});
+}
+
+TEST_CASE("A nozzle flow type is remembered for the selected printer preset only", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    auto      &types      = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    const auto remembered = [&](const char *name) {
+        return bundle.remembered_nozzle_volume_types(app_config, *bundle.printers.find_preset(name));
+    };
+
+    types = {nvtHighFlow};
+    bundle.remember_nozzle_volume_types(app_config);
+    CHECK(remembered("Modded") == std::vector<int>{nvtHighFlow});
+    CHECK(remembered("Stock") == std::vector<int>{nvtStandard});
+    CHECK(remembered("Base 0.4 nozzle") == std::vector<int>{nvtStandard});
+}
+
+TEST_CASE("A Hybrid nozzle flow type is remembered until the app closes, then as the printer's default", "[Preset][Bundle]")
+{
+    AppConfig app_config;
+    const auto remembered = [&app_config](const PresetBundle &bundle) {
+        return bundle.remembered_nozzle_volume_types(app_config, *bundle.printers.find_preset("Modded"));
+    };
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHybrid};
+    bundle.remember_nozzle_volume_types(app_config);
+    CHECK(remembered(bundle) == std::vector<int>{nvtHybrid});
+
+    PresetBundle next_session;
+    add_presets_of_one_base(next_session);
+    CHECK(remembered(next_session) == std::vector<int>{nvtStandard});
+}
+
+TEST_CASE("A rack with different default nozzles is Hybrid again in the next session", "[Preset][Bundle]")
+{
+    AppConfig  app_config;
+    const auto add_rack = [](PresetBundle &bundle) {
+        Preset &rack = add_inmemory_preset(bundle.printers, "Rack 0.4 nozzle");
+        rack.config.set_deserialize_strict("extruder_max_nozzle_count", "3");
+        rack.config.set_deserialize_strict("default_nozzle_volume_type", "Standard,TPU285,Standard");
+        bundle.printers.select_preset_by_name("Rack 0.4 nozzle", true);
+    };
+    const auto flow_types = [](PresetBundle &bundle) {
+        return bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    };
+    PresetBundle bundle;
+    add_rack(bundle);
+    bundle.load_remembered_nozzle_volume_types(app_config);
+    CHECK(flow_types(bundle) == std::vector<int>{nvtHybrid});
+    bundle.remember_nozzle_volume_types(app_config);
+
+    PresetBundle next_session;
+    add_rack(next_session);
+    next_session.load_remembered_nozzle_volume_types(app_config);
+    CHECK(flow_types(next_session) == std::vector<int>{nvtHybrid});
+}
+
+static ConfigOptionStrings *nozzle_counts(Preset &preset) { return preset.config.option<ConfigOptionStrings>("extruder_nozzle_stats", true); }
+
+TEST_CASE("The nozzle counts of a Hybrid extruder come back after a preset switch and after discarding changes", "[Preset][Bundle]")
+{
+    const bool switch_preset = GENERATE(false, true);
+    CAPTURE(switch_preset);
+
+    const std::vector<std::string> mixed_counts{"Standard#3|High Flow#3"};
+    AppConfig                      app_config;
+    PresetBundle                   bundle;
+    add_presets_of_one_base(bundle);
+    nozzle_counts(*bundle.printers.find_preset("Modded"))->values = {"Standard#6"};
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHybrid};
+    nozzle_counts(bundle.printers.get_edited_preset())->values = mixed_counts;
+    bundle.remember_nozzle_volume_types(app_config);
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+
+    if (switch_preset)
+        for (const char *name : {"Stock", "Modded"}) {
+            bundle.printers.select_preset_by_name(name, true);
+            bundle.load_remembered_nozzle_volume_types(app_config);
+        }
+    else
+        bundle.printers.discard_current_changes();
+    CHECK_FALSE(bundle.printers.get_edited_preset().config.has("extruder_nozzle_stats"));
+
+    REQUIRE(bundle.restore_nozzle_counts());
+    CHECK(nozzle_counts(bundle.printers.get_edited_preset())->values == mixed_counts);
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+}
+
+TEST_CASE("Remembering nozzle counts keeps the flow types remembered for the printer preset", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    auto &types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types       = {nvtHighFlow};
+    bundle.remember_nozzle_volume_types(app_config);
+
+    types = {nvtStandard};
+    nozzle_counts(bundle.printers.get_edited_preset())->values = {"Standard#4"};
+    bundle.remember_nozzle_counts();
+    bundle.load_remembered_nozzle_volume_types(app_config);
+
+    CHECK(types == std::vector<int>{nvtHighFlow});
+    CHECK(app_config.get_nozzle_volume_types_from_config("Modded") == "High Flow");
+    CHECK_FALSE(bundle.restore_nozzle_counts());
+}
+
+TEST_CASE("A printer preset takes the nozzle counts of its base only with the base's flow types", "[Preset][Bundle]")
+{
+    const bool has_own_entry = GENERATE(false, true);
+    CAPTURE(has_own_entry);
+
+    AppConfig app_config;
+    if (has_own_entry)
+        app_config.save_nozzle_volume_types_to_config("Modded", "High Flow");
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Base 0.4 nozzle", true);
+    auto &types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types       = {nvtHighFlow};
+    nozzle_counts(bundle.printers.get_edited_preset())->values = {"High Flow#4"};
+    bundle.remember_nozzle_volume_types(app_config);
+
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.load_remembered_nozzle_volume_types(app_config);
+
+    CHECK(types == std::vector<int>{nvtHighFlow});
+    CHECK(bundle.restore_nozzle_counts() == !has_own_entry);
+}
+
+TEST_CASE("Selecting a printer preset saved with other nozzle counts does not show it as modified", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    nozzle_counts(*bundle.printers.find_preset("Modded"))->values = {"High Flow#1"};
+    bundle.printers.select_preset_by_name("Modded", true);
+
+    bundle.load_remembered_nozzle_volume_types(app_config);
+    nozzle_counts(bundle.printers.get_edited_preset())->values = {"Standard#1"};
+
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+}
+
+TEST_CASE("Nozzle counts leave the saved printer preset only while preset sync is not copying it", "[Preset][Bundle]")
+{
+    const bool load = GENERATE(false, true);
+    CAPTURE(load);
+
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    nozzle_counts(*bundle.printers.find_preset("Modded"))->values = {"Standard#1"};
+    bundle.printers.select_preset_by_name("Modded", true);
+    const DynamicPrintConfig &saved = bundle.printers.get_selected_preset().config;
+
+    bundle.printers.lock();
+    auto change = std::async(std::launch::async, [&] {
+        if (load)
+            bundle.load_remembered_nozzle_volume_types(app_config);
+        else
+            bundle.remember_nozzle_counts();
+    });
+    const bool waited = change.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;
+    const bool kept   = saved.has("extruder_nozzle_stats");
+    bundle.printers.unlock();
+    change.get();
+
+    CHECK(waited);
+    CHECK(kept);
+    CHECK_FALSE(saved.has("extruder_nozzle_stats"));
+}
+
+TEST_CASE("The project gets a nozzle flow type for each extruder of the edited printer preset", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("nozzle_diameter", "0.4,0.4,0.4,0.4");
+
+    bundle.load_remembered_nozzle_volume_types(app_config);
+
+    CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>(4, nvtStandard));
+}
+
+TEST_CASE("The flushing volumes saved for a printer preset name the nozzle flow types in use", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.filament_presets = {bundle.filaments.get_selected_preset_name()};
+    auto &types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types       = {nvtHighFlow};
+
+    bundle.export_selections(app_config);
+    types = {nvtStandard};
+
+    CHECK(bundle.remembered_flushing_volume_types(app_config, "Modded") == std::vector<int>{nvtHighFlow});
+    CHECK(bundle.remembered_flushing_volume_types(app_config, "Stock").empty());
+}
+
+TEST_CASE("A Hybrid extruder's flushing volumes are for the first flow type in its nozzle counts", "[Preset][Bundle]")
+{
+    const auto [counts, type] = GENERATE(table<std::string, NozzleVolumeType>({{"", nvtStandard},
+                                                                               {"High Flow#6", nvtHighFlow},
+                                                                               {"Standard#3|High Flow#3", nvtStandard}}));
+    CAPTURE(counts);
+
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
+    nozzle_counts(bundle.printers.get_edited_preset())->values = {"High Flow#1", counts};
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHighFlow, nvtHybrid};
+
+    CHECK(bundle.flushing_volume_types() == std::vector<int>{nvtHighFlow, type});
+}
+
+TEST_CASE("Saving printer changes remembers the project's nozzle flow type for a new preset, not for the selected one", "[Preset][Bundle]")
+{
+    const std::string name = GENERATE("Modded", "Copy");
+    CAPTURE(name);
+
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+    fs::create_directories(data_dir.tmp.path() / PRESET_PRINTER_NAME);
+    PresetsConfigSubstitutions substitutions;
+    bundle.printers.load_presets(data_dir.tmp.path().string(), PRESET_PRINTER_NAME, substitutions,
+                                 ForwardCompatibilitySubstitutionRule::EnableSilent);
+    add_presets_of_one_base(bundle);
+    AppConfig app_config;
+    app_config.save_nozzle_volume_types_to_config("Modded", "Standard");
+    bundle.printers.find_preset("Modded")->file = (data_dir.tmp.path() / PRESET_PRINTER_NAME / "Modded.json").string();
+    REQUIRE(bundle.printers.select_preset_by_name("Modded", true));
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHighFlow};
+
+    bundle.save_changes_for_preset(app_config, name, Preset::TYPE_PRINTER, {});
+
+    REQUIRE(bundle.printers.get_selected_preset_name() == name);
+    CHECK(app_config.get_nozzle_volume_types_from_config("Modded") == "Standard");
+    CHECK(app_config.get_nozzle_volume_types_from_config("Copy") == (name == "Copy" ? "High Flow" : ""));
+}
+
+TEST_CASE("Deleting a preset leaves another one selected with its changes", "[Preset][Bundle]")
+{
+    const std::string deleted = GENERATE("Modded", "Stock");
+    const std::string kept    = deleted == "Modded" ? "Stock" : "Modded";
+    CAPTURE(deleted);
+
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name(kept, true);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("printable_height", "123");
+
+    REQUIRE(bundle.printers.delete_preset(deleted, true));
+    bundle.replace_deleted_selections();
+
+    CHECK(bundle.printers.get_selected_preset_name() == kept);
+    CHECK(bundle.printers.get_edited_preset().config.opt_float("printable_height") == 123);
+}
+
+TEST_CASE("A deleted selected preset is replaced by the one it inherits from, else by the first visible one", "[Preset][Bundle]")
+{
+    const std::string base = GENERATE("Base 0.4 nozzle", "");
+    CAPTURE(base);
+
+    PresetBundle bundle;
+    for (PresetCollection *presets : {static_cast<PresetCollection *>(&bundle.printers), &bundle.filaments}) {
+        add_inmemory_preset(*presets, "Base 0.4 nozzle");
+        add_inmemory_preset(*presets, "Another");
+        add_inmemory_preset(*presets, "Zero", base);
+        presets->select_preset_by_name("Zero", true);
+    }
+    bundle.filament_presets = {"Another", "Zero"};
+
+    REQUIRE(bundle.printers.delete_preset("Zero", true));
+    REQUIRE(bundle.filaments.delete_preset("Zero", true));
+    bundle.replace_deleted_selections();
+
+    const std::string replacement = base.empty() ? "Another" : base;
+    CHECK(bundle.printers.get_selected_preset_name() == replacement);
+    CHECK(bundle.printers.get_edited_preset().name == replacement);
+    CHECK(bundle.filament_presets == std::vector<std::string>{"Another", bundle.filaments.get_selected_preset_name()});
+    CHECK(bundle.filaments.get_selected_preset_name() == replacement);
+}
+
+TEST_CASE("Dropping a project's own printer preset brings back the nozzle flow type of the preset that replaces it", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    add_inmemory_preset(bundle.printers, "In Project", "Base 0.4 nozzle").is_project_embedded = true;
+    bundle.printers.select_preset_by_name("In Project", true);
+    auto &types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types       = {nvtHighFlow};
+
+    bundle.reset_project_embedded_presets(app_config);
+
+    REQUIRE(bundle.printers.get_selected_preset_name() == "Base 0.4 nozzle");
+    CHECK(types == std::vector<int>{nvtStandard});
 }
 
 // A saved list with more slots than the printer has extruders must come back at its saved size:
@@ -9842,7 +10216,8 @@ TEST_CASE("Presets a G-code names but the receiver lacks load as temporary proje
     }
     CHECK(files_under(dir.path()) == 0);
 
-    bundle.reset_project_embedded_presets();
+    AppConfig app_config;
+    bundle.reset_project_embedded_presets(app_config);
     CHECK(project_preset_count(bundle) == 0);
 }
 
