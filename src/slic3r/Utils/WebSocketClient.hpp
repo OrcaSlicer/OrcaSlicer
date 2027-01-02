@@ -8,6 +8,8 @@
 #include <boost/beast/core/buffers_to_string.hpp>
 #include <boost/beast/websocket.hpp>
 #include <boost/asio/connect.hpp>
+#include <boost/system/error_code.hpp>
+#include <boost/system/system_error.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/beast/websocket/rfc6455.hpp>
 #include <exception>
@@ -16,6 +18,7 @@
 #include <iostream>
 #include <string>
 #include <chrono>
+#include <stdexcept>
 
 class WebSocketClient {
 public:
@@ -36,7 +39,8 @@ public:
             std::cerr << "Error: " << e.what() << std::endl;
         }
     }
-    void connect(const std::string& host, const std::string& port, const std::string& path="/"){
+    // timeout_ms > 0 bounds the TCP connection and the handshake, each; 0 waits as long as the system does.
+    void connect(const std::string& host, const std::string& port, const std::string& path="/", int timeout_ms = 0){
         if(is_connect){
            return;
         }
@@ -44,7 +48,10 @@ public:
         auto const results = resolver_.resolve(host, port);
 
         // Make the connection on the IP address we get from a lookup
-        auto ep = boost::asio::connect(ws_.next_layer(), results);
+        if (timeout_ms > 0)
+            run_with_timeout(timeout_ms, [&](auto handler) { boost::asio::async_connect(ws_.next_layer(), results, handler); });
+        else
+            boost::asio::connect(ws_.next_layer(), results);
         std::string _host = host;
         //if _host last char is  '/', remove it
         if(_host.size()>0&&_host[host.size()-1] == '/'){
@@ -59,7 +66,10 @@ public:
                 req.set(boost::beast::http::field::user_agent,"ElegooSlicer");
             }));
         // Perform the WebSocket handshake
-        ws_.handshake(_host, path);
+        if (timeout_ms > 0)
+            run_with_timeout(timeout_ms, [&](auto handler) { ws_.async_handshake(_host, path, handler); });
+        else
+            ws_.handshake(_host, path);
         is_connect = true;
     }
 
@@ -68,12 +78,17 @@ public:
         ws_.write(boost::asio::buffer(message));
     }
 
+    // timeout is in milliseconds; 0 waits for as long as the connection lives. A timeout throws, and the
+    // connection must not be used afterwards.
     std::string receive(int timeout = 0){
         // This buffer will hold the incoming message
         boost::beast::flat_buffer buffer;
 
         // Read a message into our buffer
-        ws_.read(buffer);
+        if (timeout > 0)
+            run_with_timeout(timeout, [&](auto handler) { ws_.async_read(buffer, handler); });
+        else
+            ws_.read(buffer);
 
         // Return the message as a string
         return boost::beast::buffers_to_string(buffer.data());
@@ -81,6 +96,28 @@ public:
 
 
 private:
+    // Runs one asynchronous operation to completion, or closes the socket and throws once timeout_ms has passed.
+    template<class Start>
+    void run_with_timeout(int timeout_ms, Start start){
+        boost::system::error_code ec;
+        bool                      done = false;
+        start([&](boost::system::error_code e, auto&&...) {
+            ec   = e;
+            done = true;
+        });
+        ioc_.restart();
+        ioc_.run_for(std::chrono::milliseconds(timeout_ms));
+        if (!done) {
+            boost::system::error_code ignored;
+            ws_.next_layer().close(ignored); // cancels the pending operation
+            ioc_.restart();
+            ioc_.run();                      // lets its handler run before the references it holds go away
+            throw std::runtime_error("WebSocket operation timed out");
+        }
+        if (ec)
+            throw boost::system::system_error(ec);
+    }
+
     boost::asio::io_context ioc_;
     boost::asio::ip::tcp::resolver resolver_;
     boost::beast::websocket::stream<boost::asio::ip::tcp::socket> ws_;
