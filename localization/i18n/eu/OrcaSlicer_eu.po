@@ -6326,9 +6326,6 @@ msgstr "Lerro-zabalera"
 msgid "Overhang"
 msgstr "Irtengunea"
 
-msgid "Actual Speed"
-msgstr "Uneko abiadura"
-
 msgid "Acceleration"
 msgstr "Azelerazioa"
 
@@ -6341,17 +6338,11 @@ msgstr "Haizagailuaren abiadura"
 msgid "Flow"
 msgstr "Fluxua"
 
-msgid "Actual Flow"
-msgstr "Benetako fluxua"
-
 msgid "Tool"
 msgstr "Erreminta"
 
 msgid "Layer Time"
 msgstr "Geruza-denbora"
-
-msgid "Layer Time (log)"
-msgstr "Geruza-denbora (log)"
 
 # AI Translated
 msgid "Pressure Advance"
@@ -38985,7 +38976,7 @@ msgid "Show as percentage"
 msgstr "Erakutsi ehuneko gisa"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Erakutsi eskala logaritmikoan"
 
@@ -39009,3 +39000,26 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Koloreak balio txikien artean banatzen ditu, irtengune txikiak nabarmentzeko; malkartsuenek azken koloreak partekatzen dituzte."
+
+# AI Translated
+# Needs human review: Please check the Basque phrasing in the preview context.
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "Koloreak balio txikien artean banatzen ditu, geruza azkarrak nabarmentzeko; motelek azken koloreak partekatzen dituzte."
+
+# AI Translated
+# Needs human review: The legend title of this view says "Uneko abiadura", which reads as "current speed"; check that the two fit together, and the Basque phrasing.
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Erakutsi benetako balioak"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Aktibatuta: inprimagailuak bere abiadura-, azelerazio- eta jerka-mugen barruan lortuko dituela estimatzen diren balioak.\n"
+"Desaktibatuta: G-code-ak eskatzen dituen balioak."

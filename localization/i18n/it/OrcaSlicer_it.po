@@ -6461,9 +6461,6 @@ msgstr "Larghezza linea"
 msgid "Overhang"
 msgstr "Sporgenza"
 
-msgid "Actual Speed"
-msgstr "Velocità effettiva"
-
 msgid "Acceleration"
 msgstr "Accelerazione"
 
@@ -6476,17 +6473,11 @@ msgstr "Velocità ventola"
 msgid "Flow"
 msgstr "Flusso"
 
-msgid "Actual Flow"
-msgstr "Flusso effettivo"
-
 msgid "Tool"
 msgstr "Strumento"
 
 msgid "Layer Time"
 msgstr "Durata strato"
-
-msgid "Layer Time (log)"
-msgstr "Durata strato (log)"
 
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
@@ -39450,7 +39441,7 @@ msgid "Show as percentage"
 msgstr "Mostra in percentuale"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Mostra in scala logaritmica"
 
@@ -39473,3 +39464,24 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Distribuisce maggiormente i colori sui valori bassi per evidenziare le sporgenze lievi, mentre quelle più accentuate condividono gli ultimi colori."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "Distribuisce maggiormente i colori sui valori bassi per evidenziare gli strati veloci, mentre quelli lenti condividono gli ultimi colori."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Mostra valori effettivi"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Acceso: i valori che si stima la stampante raggiunga entro i suoi limiti di velocità, accelerazione e scatto.\n"
+"Spento: i valori richiesti dal G-code."

@@ -6413,9 +6413,6 @@ msgstr "Linienbreite"
 msgid "Overhang"
 msgstr "Überhang"
 
-msgid "Actual Speed"
-msgstr "Aktuelle Geschwindigkeit"
-
 msgid "Acceleration"
 msgstr "Beschleunigung"
 
@@ -6428,17 +6425,11 @@ msgstr "Lüftergeschwindigkeit"
 msgid "Flow"
 msgstr "Fluss"
 
-msgid "Actual Flow"
-msgstr "Aktueller Fluss"
-
 msgid "Tool"
 msgstr "Werkzeug"
 
 msgid "Layer Time"
 msgstr "Schichtdauer"
-
-msgid "Layer Time (log)"
-msgstr "Layerzeit (log)"
 
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
@@ -39205,7 +39196,7 @@ msgid "Show as percentage"
 msgstr "Als Prozentsatz anzeigen"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Auf logarithmischer Skala anzeigen"
 
@@ -39228,3 +39219,25 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Verteilt die Farben auf kleine Werte, sodass geringe Überhänge deutlicher erkennbar sind, während steile Überhänge sich die letzten Farben teilen."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "Verteilt die Farben auf kleine Werte, sodass schnelle Schichten deutlicher erkennbar sind, während langsame Schichten sich die letzten Farben teilen."
+
+# AI Translated
+# Needs human review: The legend title of this view says "Aktuelle Geschwindigkeit", which reads as "current speed"; check that the two fit together.
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Tatsächliche Werte anzeigen"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Ein: Zeigt die Werte an, die der Drucker innerhalb seiner Grenzen für Geschwindigkeit, Beschleunigung und Ruck voraussichtlich erreicht.\n"
+"Aus: Zeigt die im G-Code vorgegebenen Werte an."

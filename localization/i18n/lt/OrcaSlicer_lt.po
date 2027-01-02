@@ -6492,9 +6492,6 @@ msgstr "Linijos plotis"
 msgid "Overhang"
 msgstr "Iškyša"
 
-msgid "Actual Speed"
-msgstr "Faktinis greitis"
-
 msgid "Acceleration"
 msgstr "Pagreitis"
 
@@ -6507,17 +6504,11 @@ msgstr "Ventiliatoriaus greitis"
 msgid "Flow"
 msgstr "Srautas"
 
-msgid "Actual Flow"
-msgstr "Faktinis srautas"
-
 msgid "Tool"
 msgstr "Įrankis"
 
 msgid "Layer Time"
 msgstr "Sluoksnio laikas"
-
-msgid "Layer Time (log)"
-msgstr "Sluoksnio laikas (log)"
 
 # AI Translated
 msgid "Pressure Advance"
@@ -39485,7 +39476,7 @@ msgid "Show as percentage"
 msgstr "Rodyti procentais"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Rodyti logaritmine skale"
 
@@ -39508,3 +39499,24 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Daugiau spalvų priskiriama mažoms reikšmėms, kad nedidelės iškyšos būtų ryškesnės, o stačios iškyšos dalytųsi paskutinėmis spalvomis."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "Daugiau spalvų priskiriama mažoms reikšmėms, kad greiti sluoksniai būtų ryškesni, o lėti sluoksniai dalytųsi paskutinėmis spalvomis."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Rodyti faktines reikšmes"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Įjungta: numatomos reikšmės, kurias spausdintuvas pasiekia neviršydamas savo greičio, pagreičio ir trūktelėjimo ribų.\n"
+"Išjungta: G-code nurodytos reikšmės."

@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/AppConfig.hpp"
@@ -114,6 +115,82 @@ TEST_CASE("Outline preferences survive save and reload independently of selectio
     CHECK(reloaded.get_bool("show_outline") == selected_outline);
     CHECK(reloaded.get(SETTING_OPENGL_OUTLINE_COLOR) == "#2468AC");
     CHECK(reloaded.get(SETTING_OPENGL_SELECTION_OUTLINE_COLOR) == "#FF8000");
+}
+
+// The linear and logarithmic layer time views of the G-code preview became one, with the scale as an option. A saved
+// view of either kind opens the new one on the scale it had, the default view deciding over the last used one. An old
+// name next to a saved scale was picked later, in a version with two views, and wins; the new name leaves it alone.
+TEST_CASE("A saved layer time view keeps its scale as an option of the one layer time view", "[AppConfig][Regression]")
+{
+    struct Case { std::string default_view, last_view, scale, expected_default, expected_last; bool logarithmic; };
+    const Case test = GENERATE(
+        Case{"layer_time_logarithmic", "", "", "layer_time", "", true},
+        Case{"layer_time_linear", "layer_time_logarithmic", "", "layer_time", "layer_time", false},
+        Case{"last", "layer_time_logarithmic", "", "last", "layer_time", true},
+        Case{"last", "layer_time_linear", "", "last", "layer_time", false},
+        Case{"layer_time_logarithmic", "", "false", "layer_time", "", true},
+        Case{"last", "layer_time_linear", "true", "last", "layer_time", false},
+        Case{"layer_time", "speed", "true", "layer_time", "speed", true},
+        Case{"speed", "height", "", "speed", "height", false});
+    CAPTURE(test.default_view, test.last_view, test.scale);
+    ScopedDataDir data_dir("layer-time-view");
+    save_main_thread_id();
+    AppConfig config;
+    config.set("preview_default_view_type", test.default_view);
+    if (!test.last_view.empty())
+        config.set("preview_last_view_type", test.last_view);
+    if (!test.scale.empty())
+        config.set("preview_layer_time_logarithmic", test.scale);
+    config.save();
+
+    // loading runs the defaults twice, before and after it reads the file
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.get("preview_default_view_type") == test.expected_default);
+    CHECK(reloaded.get("preview_last_view_type") == test.expected_last);
+    CHECK(reloaded.get_bool("preview_layer_time_logarithmic") == test.logarithmic);
+}
+
+// The views of the actual speed and flow of the G-code preview became an option of the Speed and the Flow view. A saved
+// one opens that view with its option on. A default view of the requested values keeps them, whatever the last used one
+// showed. The names of the merged views leave a saved option alone.
+TEST_CASE("A saved view of actual values opens the merged view with its option on", "[AppConfig][Regression]")
+{
+    struct Case
+    {
+        std::string default_view, last_view, speed_option, expected_default, expected_last;
+        bool        speed, flow;
+    };
+    const Case test = GENERATE(
+        Case{"actual_speed", "", "", "speed", "", true, false},
+        Case{"actual_volumetric_flow_rate", "", "", "volumetric_flow_rate", "", false, true},
+        Case{"last", "actual_speed", "", "last", "speed", true, false},
+        Case{"auto", "actual_speed", "", "auto", "speed", true, false},
+        Case{"last", "actual_volumetric_flow_rate", "", "last", "volumetric_flow_rate", false, true},
+        Case{"actual_speed", "actual_volumetric_flow_rate", "", "speed", "volumetric_flow_rate", true, true},
+        Case{"actual_speed", "speed", "", "speed", "speed", true, false},
+        Case{"speed", "actual_speed", "", "speed", "speed", false, false},
+        Case{"actual_speed", "", "false", "speed", "", true, false},
+        Case{"last", "speed", "true", "last", "speed", true, false},
+        Case{"speed", "volumetric_flow_rate", "", "speed", "volumetric_flow_rate", false, false});
+    CAPTURE(test.default_view, test.last_view, test.speed_option);
+    ScopedDataDir data_dir("actual-values-view");
+    save_main_thread_id();
+    AppConfig config;
+    config.set("preview_default_view_type", test.default_view);
+    if (!test.last_view.empty())
+        config.set("preview_last_view_type", test.last_view);
+    if (!test.speed_option.empty())
+        config.set("preview_actual_speed", test.speed_option);
+    config.save();
+
+    // loading runs the defaults twice, before and after it reads the file
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.get("preview_default_view_type") == test.expected_default);
+    CHECK(reloaded.get("preview_last_view_type") == test.expected_last);
+    CHECK(reloaded.get_bool("preview_actual_speed") == test.speed);
+    CHECK(reloaded.get_bool("preview_actual_flow") == test.flow);
 }
 
 TEST_CASE("AppConfig network version helpers", "[AppConfig]") {

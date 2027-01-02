@@ -273,6 +273,35 @@ void AppConfig::set_defaults()
     if (get("preview_default_view_type").empty())
         set("preview_default_view_type", "auto");
 
+    // ORCA: the linear and the logarithmic layer time view became one, whose scale is an option of its legend. A saved
+    // one keeps its scale, the default view deciding over the last used one. Only versions with two views write these
+    // names, so they are newer than a scale saved next to them.
+    for (const char* key : {"preview_last_view_type", "preview_default_view_type"}) {
+        const std::string view_type = get(key);
+        if (view_type != "layer_time_linear" && view_type != "layer_time_logarithmic")
+            continue;
+        set(key, "layer_time");
+        set_bool("preview_layer_time_logarithmic", view_type == "layer_time_logarithmic");
+    }
+
+    // ORCA: the views of the actual speed and flow became an option of the Speed and the Flow view. A saved one opens
+    // that view with its option on. A default view of the values the G-code asks for keeps them, whatever the last used
+    // one showed.
+    struct ActualView { const char *name, *view, *option; };
+    static constexpr ActualView actual_views[] = {
+        {"actual_speed", "speed", "preview_actual_speed"},
+        {"actual_volumetric_flow_rate", "volumetric_flow_rate", "preview_actual_flow"}};
+    for (const ActualView& actual : actual_views) {
+        const std::string default_view = get("preview_default_view_type");
+        const bool        was_last     = get("preview_last_view_type") == actual.name;
+        if (was_last)
+            set("preview_last_view_type", actual.view);
+        if (default_view == actual.name)
+            set("preview_default_view_type", actual.view);
+        if (default_view == actual.name || (was_last && default_view != actual.view))
+            set_bool(actual.option, true);
+    }
+
     if (get("filaments_area_preferred_count").empty())
         set("filaments_area_preferred_count", "10");
 

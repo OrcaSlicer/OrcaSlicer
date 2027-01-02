@@ -788,7 +788,8 @@ void register_view_tools(CommandCatalog& catalog)
     toggle_activity.listed = false;
     catalog.add(std::move(toggle_activity));
 
-    // The legend combo's view types; the first-layer inspection type has no name and no combo entry.
+    // The legend combo's view types, and the actual values of its Speed and Flow; the first-layer inspection type has
+    // no name and no combo entry.
     std::vector<std::string> view_types;
     for (int i = 0; i < int(libvgcode::EViewType::COUNT); ++i)
         if (std::string name = GCodeViewer::view_type_to_config_name(libvgcode::EViewType(i)); !name.empty())

@@ -6955,9 +6955,6 @@ msgstr "Lijn dikte"
 msgid "Overhang"
 msgstr "Overhang"
 
-msgid "Actual Speed"
-msgstr "Werkelijke snelheid"
-
 msgid "Acceleration"
 msgstr "Versnelling"
 
@@ -6971,17 +6968,11 @@ msgstr "Ventilator snelheid"
 msgid "Flow"
 msgstr "Doorstroming"
 
-msgid "Actual Flow"
-msgstr "Werkelijke stroom"
-
 msgid "Tool"
 msgstr "Hulpmiddel"
 
 msgid "Layer Time"
 msgstr "Laag tijd"
-
-msgid "Layer Time (log)"
-msgstr "Laagtijd (logboek)"
 
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
@@ -41630,7 +41621,7 @@ msgid "Show as percentage"
 msgstr "Weergeven als percentage"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Weergeven op logaritmische schaal"
 
@@ -41653,3 +41644,24 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Verdeelt de kleuren over de lage waarden, zodat kleine overhangen opvallen, terwijl steile overhangen de laatste kleuren delen."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "Verdeelt de kleuren over de lage waarden, zodat snelle lagen opvallen, terwijl langzame lagen de laatste kleuren delen."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Werkelijke waarden weergeven"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Aan: de waarden die de printer naar schatting haalt binnen zijn limieten voor snelheid, versnelling en jerk.\n"
+"Uit: de waarden die de G-code opgeeft."

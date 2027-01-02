@@ -6484,9 +6484,6 @@ msgstr "Vonalszélesség"
 msgid "Overhang"
 msgstr "Túlnyúlás"
 
-msgid "Actual Speed"
-msgstr "Tényleges sebesség"
-
 msgid "Acceleration"
 msgstr "Gyorsulás"
 
@@ -6499,17 +6496,11 @@ msgstr "Ventilátor fordulatszám"
 msgid "Flow"
 msgstr "Anyagáramlás"
 
-msgid "Actual Flow"
-msgstr "Tényleges áramlás"
-
 msgid "Tool"
 msgstr "Szerszám"
 
 msgid "Layer Time"
 msgstr "Rétegidő"
-
-msgid "Layer Time (log)"
-msgstr "Rétegidő (log)"
 
 # AI Translated
 msgid "Pressure Advance"
@@ -39616,7 +39607,7 @@ msgid "Show as percentage"
 msgstr "Megjelenítés százalékban"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Megjelenítés logaritmikus skálán"
 
@@ -39639,3 +39630,24 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "A színeket a kis értékek között osztja el, így az enyhe túlnyúlások jobban látszanak, míg a meredekek az utolsó színeken osztoznak."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "A színeket a kis értékek között osztja el, így a gyors rétegek jobban látszanak, míg a lassúak az utolsó színeken osztoznak."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Tényleges értékek megjelenítése"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Be: azok az értékek, amelyeket a nyomtató a becslés szerint a sebességi, gyorsulási és rántási korlátain belül elér.\n"
+"Ki: a G-code által kért értékek."

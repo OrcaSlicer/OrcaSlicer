@@ -7033,9 +7033,6 @@ msgstr "Linjebredd"
 msgid "Overhang"
 msgstr "Överhäng"
 
-msgid "Actual Speed"
-msgstr "Faktisk hastighet"
-
 # AI Translated
 msgid "Acceleration"
 msgstr "Acceleration"
@@ -7049,17 +7046,11 @@ msgstr "Fläkt Hastighet"
 msgid "Flow"
 msgstr "Flöde"
 
-msgid "Actual Flow"
-msgstr "Faktiskt flöde"
-
 msgid "Tool"
 msgstr "Verktyg"
 
 msgid "Layer Time"
 msgstr "Lager tid"
-
-msgid "Layer Time (log)"
-msgstr "Lagertid (logg)"
 
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
@@ -41853,7 +41844,7 @@ msgid "Show as percentage"
 msgstr "Visa som procent"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Visa med logaritmisk skala"
 
@@ -41876,3 +41867,24 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Sprider ut färgerna över små värden så att små överhäng framträder, medan branta överhäng delar de sista färgerna."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "Sprider ut färgerna över små värden så att snabba lager framträder, medan långsamma lager delar de sista färgerna."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Visa faktiska värden"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"På: de värden som skrivaren beräknas nå inom sina gränser för hastighet, acceleration och jerk.\n"
+"Av: de värden som anges i G-code."

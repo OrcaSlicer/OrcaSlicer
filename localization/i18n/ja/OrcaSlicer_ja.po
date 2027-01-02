@@ -6704,9 +6704,6 @@ msgstr "押出線幅"
 msgid "Overhang"
 msgstr "オーバーハング"
 
-msgid "Actual Speed"
-msgstr "実速度"
-
 msgid "Acceleration"
 msgstr "加速度"
 
@@ -6719,19 +6716,11 @@ msgstr "ファン回転速度"
 msgid "Flow"
 msgstr "流量"
 
-# AI Translated
-# Needs human review: Rewrote a person's translation: 実際の流れ is a calque; pairs with 流量 (Flow) and 実速度 (Actual Speed) in the view-type list.
-msgid "Actual Flow"
-msgstr "実流量"
-
 msgid "Tool"
 msgstr "ツール"
 
 msgid "Layer Time"
 msgstr "積層時間"
-
-msgid "Layer Time (log)"
-msgstr "積層時間 (Log)"
 
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
@@ -40815,7 +40804,7 @@ msgid "Show as percentage"
 msgstr "パーセントで表示"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "対数スケールで表示"
 
@@ -40838,3 +40827,24 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "小さい値に多くの色を割り当てて軽度のオーバーハングを目立たせます。大きなオーバーハングでは末端の色を共用します。"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "小さい値に多くの色を割り当てて造形の速い積層を目立たせます。造形の遅い積層では末端の色を共用します。"
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "実際の値を表示"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"オン: 速度、加速度、Jerk の制限内でプリンターが到達すると推定される値を表示します。\n"
+"オフ: G-code で指定された値を表示します。"

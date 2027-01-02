@@ -5815,9 +5815,6 @@ msgstr ""
 msgid "Overhang"
 msgstr ""
 
-msgid "Actual Speed"
-msgstr ""
-
 msgid "Acceleration"
 msgstr ""
 
@@ -5830,16 +5827,10 @@ msgstr ""
 msgid "Flow"
 msgstr ""
 
-msgid "Actual Flow"
-msgstr ""
-
 msgid "Tool"
 msgstr ""
 
 msgid "Layer Time"
-msgstr ""
-
-msgid "Layer Time (log)"
 msgstr ""
 
 msgid "Pressure Advance"
@@ -32865,7 +32856,7 @@ msgstr ""
 msgid "Show as percentage"
 msgstr ""
 
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr ""
 
@@ -32882,4 +32873,20 @@ msgstr ""
 
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr ""
+
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr ""
+
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr ""
+
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
 msgstr ""

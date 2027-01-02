@@ -42,6 +42,7 @@
 
 namespace Slic3r {
 
+class AppConfig;
 class Print;
 class TriangleMesh;
 class PresetBundle;
@@ -614,8 +615,9 @@ public:
     // ORCA: select a view type in the preview combo box and apply it
     void select_view_type(libvgcode::EViewType type);
     // What picking a view type in the legend's combo box does: it also shows every feature type again and
-    // is remembered for the "Last used" preview default. Only for the combo's types, and only once
-    // toolpaths were loaded, since it refits the moves slider to them.
+    // is remembered for the "Last used" preview default, and so is the "Show actual values" option of a view that has
+    // it. Only for the combo's types and the actual values of its Speed and Flow, and only once toolpaths were loaded,
+    // since it refits the moves slider to them.
     void pick_view_type(libvgcode::EViewType type);
     // What clicking a legend row does: show or hide those toolpaths, and fit the moves slider to what shows.
     void toggle_extrusion_role_visibility(libvgcode::EGCodeExtrusionRole role) { m_viewer.toggle_extrusion_role_visibility(role); update_moves_slider(); }
@@ -638,6 +640,13 @@ public:
     // Orca: The view types the legend's menu offers, in order, without the first layer inspection entry. The Overhang
     // view needs G-code with overhang metadata.
     static std::vector<libvgcode::EViewType> view_type_menu(bool has_overhang_metadata);
+    // Orca: The menu's entry that shows `type`: Speed and Flow show the actual values too, as the "Show actual values"
+    // option of their legend.
+    static libvgcode::EViewType menu_view_type(libvgcode::EViewType type);
+    // Orca: The view type the menu's `type` opens, following the "Show actual values" option saved for it, and saving
+    // that option as `type` has it. Both leave a view without the option alone.
+    static libvgcode::EViewType saved_view_type(libvgcode::EViewType type, const AppConfig& config);
+    static void save_actual_values_option(libvgcode::EViewType type, AppConfig& config);
     static std::vector<libvgcode::EViewType> range_view_types(bool has_overhang_metadata);
     // Orca: The view type the preview shows when `type` is asked for: Line Type for the Overhang view of G-code without
     // overhang metadata, otherwise `type`.
