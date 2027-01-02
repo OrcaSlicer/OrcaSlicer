@@ -105,6 +105,8 @@ void host_bindings::register_slicing(py::module_& host)
         .value("stInternal", stInternal, "Sparse infill.")
         .value("stInternalSolid", stInternalSolid,
                "Solid infill inside the object, below top surfaces or making up the vertical shell thickness.")
+        .value("stSubTop", stSubTop,
+               "Solid infill inside the object under the top surface.")
         .value("stInternalBridge", stInternalBridge, "First solid layer over sparse infill, printed with bridging flow.")
         .value("stSecondInternalBridge", stSecondInternalBridge,
                "Second solid layer over sparse infill, printed with bridging flow.")
@@ -165,7 +167,7 @@ void host_bindings::register_slicing(py::module_& host)
             "True for top and bottom surfaces: stTop, stBottom and stBottomBridge.")
         .def(
             "is_solid", [](const Surface& s) { return s.is_solid(); },
-            "True for stTop, stBottom, stBottomBridge, stInternalSolid and stInternalBridge.");
+            "True for stTop, stSubTop, stBottom, stBottomBridge, stInternalSolid and stInternalBridge.");
 
     // SurfaceCollection: kept on py::nodelete — it is only ever a reference into the live
     // slicing graph (LayerRegion::slices/fill_surfaces), never constructed by a plugin.

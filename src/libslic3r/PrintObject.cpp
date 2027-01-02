@@ -117,6 +117,12 @@ using namespace std::literals;
 #define SLIC3R_DEBUG
 #endif
 
+// Draw what discover_extra_elements() finds on each layer into SVG files.
+// #define DEBUG_DISCOVER_LAYER
+#ifdef DEBUG_DISCOVER_LAYER
+    #include "SVG.hpp"
+#endif
+
 // #define SLIC3R_DEBUG
 // Make assert active if SLIC3R_DEBUG
 #ifdef SLIC3R_DEBUG
@@ -809,6 +815,11 @@ void PrintObject::prepare_infill()
             layer->lslices_separated_component_ids = std::move(ids[i]);
         }
     }
+
+    // defines the first continuous layer under the top surface.
+    // ensures reliable anchoring of the perimeters if they are attached to a sparse infill.
+    this->discover_extra_elements();
+    m_print->throw_if_canceled();
 
     // the following step needs to be done before combination because it may need
     // to remove only half of the combined infill
@@ -1741,6 +1752,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "align_infill_direction_to_model" 
             || opt_key == "extra_solid_infills"
             || opt_key == "ensure_vertical_shell_thickness"
+            || opt_key == "ensure_walls_foundation"
             || opt_key == "bridge_angle"
             || opt_key == "internal_bridge_angle" // ORCA: Internal bridge angle override
             || opt_key == "relative_bridge_angle" // ORCA: Relative bridge angle
@@ -1819,7 +1831,7 @@ bool PrintObject::invalidate_state_by_config_options(
             assert(old_density && new_density);
             if (is_approx(old_density->value, 0.) || is_approx(new_density->value, 0.))
                 steps.emplace_back(posPerimeters);
-            steps.emplace_back(posInfill);
+            steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "top_surface_expansion") {
             // ORCA: without the expansion the top fill never reaches the space freed by only_one_wall_top, so the
             // walls over top surfaces are kept. Only crossing zero matters; posPerimeters cascades to posPrepareInfill.
@@ -1862,7 +1874,7 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posInfill);
             steps.emplace_back(posSupportMaterial);
         } else if (
-                opt_key == "wall_generator"
+               opt_key == "wall_generator"
             || opt_key == "wall_transition_length"
             || opt_key == "wall_transition_filter_deviation"
             || opt_key == "wall_transition_angle"
@@ -3173,14 +3185,14 @@ void PrintObject::discover_vertical_shells()
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 
                     // Trim the shells region by the internal & internal void surfaces.
-                    const Polygons polygonsInternal = to_polygons(layerm->fill_surfaces.filter_by_types({ stInternal, stInternalVoid, stInternalSolid }));
+                    const Polygons polygonsInternal = to_polygons(layerm->fill_surfaces.filter_by_types({ stInternal, stInternalVoid, stInternalSolid, stSubTop }));
                     shell = intersection(shell, polygonsInternal, ApplySafetyOffset::Yes);
                     polygons_append(shell, diff(polygonsInternal, holes));
                     if (shell.empty())
                         continue;
 
                     // Append the internal solids, so they will be merged with the new ones.
-                    polygons_append(shell, to_polygons(layerm->fill_surfaces.filter_by_type(stInternalSolid)));
+                    polygons_append(shell, to_polygons(layerm->fill_surfaces.filter_by_types({stInternalSolid, stSubTop})));
 
                     // These regions will be filled by a rectilinear full infill. Currently this type of infill
                     // only fills regions, which fit at least a single line. To avoid gaps in the sparse infill,
@@ -3339,6 +3351,7 @@ static bool prints_dense(const Surface &surface, const PrintRegionConfig &region
     case stTop: return region_config.top_surface_density.value == 100;
     case stBottom: return region_config.bottom_surface_density.value == 100;
     case stBottomBridge: return region_config.bridge_density.value == 100;
+    case stSubTop:
     case stInternalSolid:
         // Elephant foot compensation thins it on the layers just above the first, and combining infill leaves voids below
         // the top layer of each group.
@@ -3439,7 +3452,7 @@ void PrintObject::bridge_over_infill()
                                                    diff(unsupported_area, expand(lower_layer_solids, reach));
                 
                 for (const LayerRegion *region : layer->regions()) {
-                    SurfacesPtr region_internal_solids = region->fill_surfaces.filter_by_type(stInternalSolid);
+                    SurfacesPtr region_internal_solids = region->fill_surfaces.filter_by_types({stInternalSolid, stSubTop});
                     for (const Surface *s : region_internal_solids) {
                         Polygons unsupported         = intersection(to_polygons(s->expolygon), unsupported_area);
                         
@@ -3579,7 +3592,7 @@ void PrintObject::bridge_over_infill()
 
                 for (LayerRegion *region : layer->regions()) {
                     ExPolygons sparse_infill = to_expolygons(region->fill_surfaces.filter_by_type(stInternal));
-                    ExPolygons solid_infill  = to_expolygons(region->fill_surfaces.filter_by_type(stInternalSolid));
+                    ExPolygons solid_infill  = to_expolygons(region->fill_surfaces.filter_by_types({stInternalSolid, stSubTop}));
 
                     if (sparse_infill.empty()) {
                         break;
@@ -3594,7 +3607,7 @@ void PrintObject::bridge_over_infill()
                     solid_infill  = union_safety_offset_ex(solid_infill);
                     sparse_infill = diff_ex(sparse_infill, solid_infill);
 
-                    region->fill_surfaces.remove_types({stInternalSolid, stInternal});
+                    region->fill_surfaces.remove_types({stInternalSolid, stInternal, stSubTop});
                     for (const ExPolygon &ep : solid_infill) {
                         region->fill_surfaces.surfaces.emplace_back(stInternalSolid, ep);
                     }
@@ -4090,7 +4103,7 @@ void PrintObject::bridge_over_infill()
                 for (const LayerRegion *region : layer->regions()) {
                     Polygons top_polys = to_polygons(region->fill_surfaces.filter_by_types({stTop}));
                     total_top_area.insert(total_top_area.end(), top_polys.begin(), top_polys.end());
-                    Polygons internal_polys = to_polygons(region->fill_surfaces.filter_by_types({stInternal, stInternalSolid}));
+                    Polygons internal_polys = to_polygons(region->fill_surfaces.filter_by_types({stInternal, stInternalSolid, stSubTop}));
                     expansion_area.insert(expansion_area.end(), internal_polys.begin(), internal_polys.end());
                     Polygons fill_polys = to_polygons(region->fill_expolygons);
                     total_fill_area.insert(total_fill_area.end(), fill_polys.begin(), fill_polys.end());
@@ -4359,7 +4372,7 @@ void PrintObject::bridge_over_infill()
                     new_surfaces.emplace_back(stInternal, ep);
                 }
 
-                SurfacesPtr internal_solids = region->fill_surfaces.filter_by_type(stInternalSolid);
+                SurfacesPtr internal_solids = region->fill_surfaces.filter_by_types({stInternalSolid, stSubTop});
                 if (surfaces_by_layer.find(lidx) != surfaces_by_layer.end()) {
                     for (const CandidateSurface &cs : surfaces_by_layer.at(lidx)) {
                         for (const Surface *surface : internal_solids) {
@@ -4392,7 +4405,7 @@ void PrintObject::bridge_over_infill()
                            to_polylines(to_polygons(new_internal_solids)));
 #endif
 
-                region->fill_surfaces.remove_types({stInternalSolid, stInternal});
+                region->fill_surfaces.remove_types({stInternalSolid, stInternal, stSubTop});
                 region->fill_surfaces.append(new_surfaces);
             }
         }
@@ -4475,16 +4488,16 @@ void PrintObject::bridge_over_infill()
                         Surfaces next_new_surfaces;
                         Surfaces keep_surfaces;
                         
-                        // 1) Do not modify (keep) anything that isn't stInternal or stInternalSolid
+                        // 1) Do not modify (keep) anything that isn't stInternal or stInternalSolid (stSubTop)
                         for (const Surface &s : next_region->fill_surfaces.surfaces) {
-                            if ( (s.surface_type != stInternal) &&  (s.surface_type != stInternalSolid)) {
+                            if ( (s.surface_type != stInternal) && (s.surface_type != stInternalSolid) && (s.surface_type != stSubTop)) {
                                 keep_surfaces.push_back(s);
                             }
                         }
                         
-                        // 2) For stInternal & stInternalSolid surfaces, check if they overlap bridging_union
+                        // 2) For stInternal & stInternalSolid (stSubTop) surfaces, check if they overlap bridging_union
                         // 2a) Gather the next internal stInternalSolid surfaces first
-                        SurfacesPtr next_internals = next_region->fill_surfaces.filter_by_types({ stInternal, stInternalSolid });
+                        SurfacesPtr next_internals = next_region->fill_surfaces.filter_by_types({ stInternal, stInternalSolid, stSubTop });
                         
                         // 2b) For every collected next stInternalSolid surface
                         for (const Surface *s : next_internals) {
@@ -4502,7 +4515,7 @@ void PrintObject::bridge_over_infill()
                                 leftover = offset_ex(shrink_ex(leftover, offset_distance), offset_distance);
                                 // ORCA: solid infill that neither opening keeps would leave a hole. Pieces sharing more than
                                 // half a line of edge with the second bridge join it, and the rest are still dropped.
-                                if (s->surface_type == stInternalSolid) {
+                                if (s->surface_type == stInternalSolid || s->surface_type == stSubTop) {
                                     const ExPolygons bridge_grown = offset_ex(overlap, 2.f * float(SCALED_EPSILON));
                                     const double     min_contact  = 0.5 * double(offset_distance) * 2. * SCALED_EPSILON;
                                     for (ExPolygon &ep : diff_ex(diff_ex(s->expolygon, overlap), leftover))
@@ -5488,6 +5501,228 @@ void PrintObject::combine_infill()
         }
     }
 }
+
+void PrintObject::discover_extra_elements()
+{
+    BOOST_LOG_TRIVIAL(trace) << "discover_extra_elements()";
+    if (m_layers.size() < 2)
+        return;
+
+    // Create a cache for additional solid surfaces.
+    const size_t num_to_process = m_layers.size() - 1;
+    typedef std::pair<LayerRegion*, SurfaceCollection> SurfacesCacheRecord;
+    std::vector<std::vector<SurfacesCacheRecord>> cache_surfaces(num_to_process);
+
+    auto merge_surfaces = [](SurfacesCacheRecord& cache) {
+        SurfaceCollection new_surfaces;
+        ExPolygons crop_first  = union_ex(to_expolygons(cache.second.surfaces));
+        ExPolygons crop_second = union_ex(to_expolygons(cache.first->fill_surfaces.filter_by_types({stBottomBridge, stBottom, stTop})));
+        for (auto& s : cache.first->fill_surfaces.filter_by_types_except({stInternalSolid, stBottomBridge, stBottom, stTop}))
+            new_surfaces.append(diff_ex(s->expolygon, crop_first, ApplySafetyOffset::Yes), s->surface_type);
+      
+        ExPolygons subtop_solid   = union_ex(to_expolygons(cache.second.filter_by_type(stSubTop)));
+        ExPolygons internal_solid = diff_ex(union_ex(to_expolygons(cache.second.filter_by_type(stInternalSolid)),
+                                                     to_expolygons(cache.first->fill_surfaces.filter_by_type(stInternalSolid)), true),
+                                            subtop_solid, ApplySafetyOffset::Yes);
+        cache.first->fill_surfaces.keep_types({stBottomBridge, stBottom, stTop});
+        surfaces_append(cache.first->fill_surfaces.surfaces, new_surfaces.surfaces);
+        for (auto& s : internal_solid)
+            surfaces_append(cache.first->fill_surfaces.surfaces, diff_ex(s, crop_second, ApplySafetyOffset::Yes), stInternalSolid);
+        for (auto& s : subtop_solid)
+            surfaces_append(cache.first->fill_surfaces.surfaces, diff_ex(s, crop_second, ApplySafetyOffset::Yes), stSubTop);
+    };
+
+    auto process_layer = [&](size_t idx_layer, std::vector<SurfacesCacheRecord>& cache_record) {
+        m_print->throw_if_canceled();
+        const Layer *upper = m_layers[idx_layer + 1];
+        Layer       *layer = m_layers[idx_layer];
+
+        ExPolygons top_mask, top_surface;
+        for (const LayerRegion* upper_region : upper->regions()) {
+            for (const Surface &s : upper_region->fill_surfaces.surfaces)
+                if (s.surface_type == stTop)
+                    top_mask.emplace_back(s.expolygon);
+        }
+        
+        for (const LayerRegion* layer_region : layer->regions()) {
+            for (const Surface& s : layer_region->fill_surfaces.surfaces)
+                if (s.surface_type == stTop)
+                    top_surface.emplace_back(s.expolygon);
+        }
+
+        if (top_mask.empty() && top_surface.empty())
+            return;
+
+        // A top island that an erosion of this radius wipes out is too narrow to justify a sub-top band
+        // underneath it. Eroding rather than measuring the area also rejects long thin slivers, whose area
+        // can be large while no part of them is wide enough to matter.
+        const coord_t line_width = upper->regions().front()->flow(frPerimeter).scaled_width();
+        const auto erosion       = float(line_width);
+        const coord_t min_extent = 2 * line_width;
+        ExPolygons    large_tops;
+        for (ExPolygon &top : union_ex(top_mask)) {
+            // An island narrower than the erosion diameter cannot survive it, and its extents are a
+            // linear scan against a boolean, so check them before paying for the offset.
+            const Point extents = get_extents(top).size();
+            if (extents.x() < min_extent || extents.y() < min_extent)
+                continue;
+            if (! offset_ex(top, - erosion).empty())
+                large_tops.emplace_back(std::move(top));
+        }
+        top_mask = std::move(large_tops);
+
+#ifdef DEBUG_DISCOVER_LAYER
+        ExPolygons layer_fills, upper_fills;
+        for (const LayerRegion* layer_region : layer->regions())
+            layer_fills = union_ex(layer_fills, to_expolygons(layer_region->slices.surfaces));
+        for (const LayerRegion* upper_region : upper->regions())
+            upper_fills = union_ex(upper_fills, to_expolygons(upper_region->slices.surfaces));
+
+        BoundingBox bounding_box = get_extents(union_ex(layer_fills, upper_fills));
+        coord_t r(bounding_box.center().norm() + bounding_box.radius());
+        BoundingBox bbox(Point(-r, -r), Point(r, r));
+        bbox.offset(scale_(1.1));
+        std::string filename = format("infill_discover_layer_L%d", idx_layer + 1);
+        const char* nullchar = "";
+        std::string path     = debug_out_path(nullchar);
+        ::Slic3r::SVG svg(path + filename /* + std::to_string(index_)*/ + ".svg", bbox);
+        svg.draw(layer_fills, "lightgrey", 0.5); // layer fills
+        svg.draw(upper_fills, "darkred", 0.5);   // upper fills
+#endif
+
+        // The vertex cull below runs once per island of every region, and it walks the points of
+        // every mask polygon. Caching the extents here lets a polygon whose box misses the island
+        // be dropped without touching its points at all.
+        std::vector<BoundingBox> top_extents;
+        top_extents.reserve(top_mask.size());
+        for (const ExPolygon &top : top_mask)
+            top_extents.emplace_back(get_extents(top));
+
+        for (LayerRegion *layerm : layer->m_regions) {
+            int bottom_shell_layers  = layerm->m_region->config().bottom_shell_layers.value;
+            if ((idx_layer <= bottom_shell_layers) || !layerm->m_region->config().ensure_walls_foundation)
+                continue;
+            int top_shell_layers     = layerm->m_region->config().top_shell_layers.value;
+            bool is_top_sparse       = layerm->m_region->config().top_surface_density.value < 100;
+            const coord_t base_width = layerm->flow(frPerimeter).scaled_width();
+            coordf_t current_height  = layer->print_z;
+            coordf_t min_height      = current_height - layerm->m_region->config().top_shell_thickness.value;
+            int min_layer            = this->get_layer_idx_get_printz(min_height, EPSILON);
+            top_shell_layers         = std::max(std::max(top_shell_layers - 1, (int) idx_layer - min_layer), 0);
+
+            ExPolygons crop_mask     = layerm->fill_no_overlap_expolygons;
+
+#ifdef DEBUG_DISCOVER_LAYER
+            svg.draw(to_expolygons(layerm->fill_surfaces.filter_by_type(stInternal)), "orange", 0.5); // stInternal
+#endif
+            int number_of_walls    = layerm->m_region->config().wall_loops.value;
+            float offset_distance  = base_width * number_of_walls;
+
+            Polygons local_mask;
+            for (Surface &surface : layerm->fill_surfaces.surfaces) {
+                const BoundingBox island_bbox = get_extents(surface.expolygon).inflated(SCALED_EPSILON);
+                for (size_t i = 0; i < top_mask.size(); ++ i)
+                    if (top_extents[i].overlap(island_bbox))
+                        append(local_mask, to_polygons(top_mask[i]));
+            }    
+            ExPolygons local_ex_mask = union_ex(local_mask);
+            ExPolygons walls_solid = offset_ex(local_ex_mask, offset_distance);
+            
+            SurfaceCollection new_surfaces;
+            if (!top_surface.empty()) {
+                ExPolygons walls_top = offset_ex(top_surface, offset_distance);
+                new_surfaces.append(intersection_ex(diff_ex(walls_top, top_surface, ApplySafetyOffset::Yes), crop_mask, ApplySafetyOffset::Yes), stInternalSolid);
+            }
+
+            // If the top surface does not have 100% density, the underlying layer follows the contours of the upper one, which is visible through it.
+            // The space under the perimeters will be filled with a bridge infill. This is done for decorative purposes. 
+            // If the density is solid, then the lower layer will also be solid, even under the perimeters.
+            if (!top_mask.empty()) {
+                if (is_top_sparse) {
+                    new_surfaces.append(intersection_ex(local_ex_mask, crop_mask, ApplySafetyOffset::Yes), stSubTop);
+                    new_surfaces.append(intersection_ex(diff_ex(walls_solid, offset(local_ex_mask, -base_width), ApplySafetyOffset::Yes), crop_mask, ApplySafetyOffset::Yes), stInternalSolid);
+                } else
+                    new_surfaces.append(intersection_ex(walls_solid, crop_mask, ApplySafetyOffset::Yes), stSubTop);
+            }
+                
+#ifdef DEBUG_DISCOVER_LAYER
+            svg.draw(offset_ex(local_mask, offset_distance), "darkgreen", 0.5);                     // local_mask
+            svg.draw(to_expolygons(new_surfaces.filter_by_type(stSubTop)), "magenta", 0.5);         // stSubTop
+            svg.draw(to_expolygons(new_surfaces.filter_by_type(stInternalSolid)), "darkblue", 0.5); // stInternalSolid
+            svg.draw(to_expolygons(new_surfaces.filter_by_type(stTop)), "red", 0.5);                // stTop
+            svg.draw(to_expolygons(new_surfaces.filter_by_type(stInternalBridge)), "cyan", 0.5);    // stInternalBridge
+            svg.draw(to_expolygons(new_surfaces.filter_by_type(stBottomBridge)), "green", 0.5);     // stBottomBridge
+#endif
+            SurfacesCacheRecord cache(layerm, new_surfaces);
+            merge_surfaces(cache);
+
+            // The cache is filled with polygons that have solid fill and are located beneath each top surface with nearest perimeters.
+            // Each such polygon extends downward by 1/4 of the line width for each layer to provide additional strength against the side bend of the upper element.
+            // Below the perimeters, there are additional solid layers with a height equal to the width of all internal walls.
+            // This is an additional strengthening against to preventing the top element from being pressed into the sparse infill at vertical load.
+            int penetration = top_shell_layers + std::max((int)(offset_distance / scale_(config().layer_height.value)) - top_shell_layers, 1);
+            local_ex_mask   = diff_ex(walls_solid, offset_ex(local_ex_mask, -base_width), ApplySafetyOffset::Yes); // redefine to walls_solid for lower part of the slab
+            for (size_t j = 1; j <= penetration; ++j) {
+                if (j > idx_layer || idx_layer - j <= bottom_shell_layers)
+                    break;
+                Layer* lower = m_layers[idx_layer - j];
+                for (LayerRegion* lowerm : lower->m_regions) {
+                    Surfaces new_lower_surfaces;
+                    ExPolygons crop_mask_lower = lowerm->fill_no_overlap_expolygons;
+                    ExPolygons slab            = offset_ex((j < top_shell_layers) ? walls_solid : local_ex_mask, base_width / 4 * j);
+                    surfaces_append(new_lower_surfaces, intersection_ex(slab, crop_mask_lower, ApplySafetyOffset::Yes), stInternalSolid);
+                    cache_record.push_back(SurfacesCacheRecord(lowerm, new_lower_surfaces));
+                }
+            }
+        }
+#ifdef DEBUG_DISCOVER_LAYER
+        svg.Close();
+#endif
+    };
+
+    // A layer reads the tops of the layer above and retypes its own fill surfaces, so neighbours
+    // must not run together. Splitting the sweep by parity keeps every pair of concurrent layers
+    // two apart, which leaves the read and write sets disjoint.
+    for (size_t parity = 0; parity < 2; ++ parity) {
+        if (num_to_process <= parity)
+            continue;
+        const size_t count = (num_to_process - parity + 1) / 2;
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, count),
+            [&process_layer, parity, &cache_surfaces](const tbb::blocked_range<size_t> &range) {
+                for (size_t k = range.begin(); k < range.end(); ++ k) {
+                    size_t idx = parity + 2 * k;
+                    process_layer(idx, cache_surfaces[idx]);
+                }
+            });
+    }
+
+    // Optimizing cache
+    std::vector<SurfacesCacheRecord> optimized_surfaces;
+    for (auto s : cache_surfaces) {
+        if (s.size()) {
+            for (auto r : s) {
+                bool finded = false;
+                for (auto &o : optimized_surfaces) {
+                    if (r.first == o.first) {
+                        o.second.append(r.second.surfaces);
+                        finded = true;
+                        break;
+                    }
+                }
+                if (!finded)
+                    optimized_surfaces.push_back(std::move(r)); 
+            }
+        }
+    }
+
+    // Allocating cache to their positions
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, optimized_surfaces.size()), 
+        [&merge_surfaces, &optimized_surfaces](const tbb::blocked_range<size_t> &range) {
+            for (size_t k = range.begin(); k < range.end(); ++k) {
+                merge_surfaces(optimized_surfaces[k]);
+            }
+    });
+} // end of discover_extra_elements
 
 void PrintObject::_generate_support_material()
 {

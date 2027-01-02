@@ -175,6 +175,7 @@ enum class EGCodeExtrusionRole : uint8_t
       Brim,
       SupportTransition,
       Mixed,
+      SubTopSolidInfill,
     COUNT
 };
 

@@ -31,7 +31,8 @@ static bool is_infill(const PathVertex& v)
             v.role == EGCodeExtrusionRole::Ironing ||
             v.role == EGCodeExtrusionRole::BridgeInfill ||
             v.role == EGCodeExtrusionRole::BottomSurface ||
-            v.role == EGCodeExtrusionRole::InternalBridgeInfill);
+            v.role == EGCodeExtrusionRole::InternalBridgeInfill ||
+            v.role == EGCodeExtrusionRole::SubTopSolidInfill);
 }
 
 void Layers::update(const PathVertex& vertex, uint32_t vertex_id)

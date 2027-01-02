@@ -641,6 +641,119 @@ TEST_CASE("The extra bridge layer under a stepped pyramid keeps the solid infill
     CHECK(holes.empty());
 }
 
+// The area in mm2 of the fill surfaces of a type on a layer.
+static double fill_surface_area(const Layer &layer, SurfaceType type)
+{
+    double sum = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const Surface *surface : region->fill_surfaces.filter_by_type(type))
+            sum += surface->area() * SCALING_FACTOR * SCALING_FACTOR;
+    return sum;
+}
+
+TEST_CASE("The solid layer under a top surface does not replace an external bridge", "[PrintObject][Bridge][Regression]")
+{
+    // A roof of two 0.2 mm layers over the 18 mm between two pillars: the lower layer is a bridge, the upper one a top surface.
+    const bool foundation = GENERATE(false, true);
+    CAPTURE(foundation);
+    auto config = internal_bridge_config("grid", 1);
+    config.set_deserialize_strict({{"ensure_walls_foundation", foundation}, {"wall_loops", 3}, {"bridge_angle", 30}});
+    TriangleMesh mesh = make_cube(6, 20, 3);
+    TriangleMesh pillar = make_cube(6, 20, 3);
+    pillar.translate(24, 0, 0);
+    mesh.merge(pillar);
+    TriangleMesh roof = make_cube(30, 20, 0.4);
+    roof.translate(0, 0, 3);
+    mesh.merge(roof);
+    Print print;
+    init_and_process_print({mesh}, print, config);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 17);
+    REQUIRE(fill_surface_area(*object.get_layer(16), stTop) > 0.);
+    // The bridge covers at least the gap, less the walls along its two free edges.
+    CHECK(fill_surface_area(*object.get_layer(15), stBottomBridge) > 18. * (20. - 2. * 3. * 0.5));
+    for (const LayerRegion *region : object.get_layer(15)->regions())
+        for (const Surface *surface : region->fill_surfaces.filter_by_type(stBottomBridge))
+            CHECK_THAT(Geometry::rad2deg(surface->bridge_angle), Catch::Matchers::WithinAbs(30., 0.001));
+}
+
+TEST_CASE("The solid layer under a top surface bridges the sparse infill below it", "[PrintObject][InternalBridge][Regression]")
+{
+    const bool foundation = GENERATE(false, true);
+    CAPTURE(foundation);
+    // With two top shell layers, the one under the top surface lies on sparse infill.
+    auto config = internal_bridge_config("grid", 1);
+    config.set_deserialize_strict({{"ensure_walls_foundation", foundation}, {"wall_loops", 3}, {"top_shell_layers", 2}});
+    Print print;
+    init_and_process_print({make_cube(20, 20, 4)}, print, config);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 20);
+    CHECK(fill_surface_area(*object.get_layer(18), stInternalBridge) > 0.9 * 17. * 17.);
+}
+
+TEST_CASE("Without the walls foundation no layer gets extra solid infill under a top surface", "[PrintObject]")
+{
+    // One top shell layer: the layer below the top surface is sparse infill.
+    const bool foundation = GENERATE(false, true);
+    CAPTURE(foundation);
+    auto config = internal_bridge_config("grid", 1);
+    config.set_deserialize_strict({{"ensure_walls_foundation", foundation}, {"wall_loops", 3}, {"top_shell_layers", 1}});
+    Print print;
+    init_and_process_print({make_cube(20, 20, 4)}, print, config);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 20);
+    CHECK((fill_surface_area(*object.get_layer(18), stInternal) > 0.9 * 17. * 17.) == ! foundation);
+}
+
+TEST_CASE("The walls foundation lies under the walls in every vertical shell thickness mode", "[PrintObject][Regression]")
+{
+    const std::string mode = GENERATE("none", "ensure_critical_only", "ensure_moderate", "ensure_all");
+    CAPTURE(mode);
+    auto config = internal_bridge_config("grid", 1);
+    config.set_deserialize_strict({{"ensure_walls_foundation", true}, {"ensure_vertical_shell_thickness", mode},
+                                   {"wall_generator", "classic"}, {"wall_loops", 3}, {"top_shell_layers", 4}});
+    Print print;
+    init_and_process_print({internal_bridge_step()}, print, config);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 20);
+    const float      width       = float(object.get_layer(15)->regions().front()->flow(frPerimeter).scaled_width());
+    const ExPolygons tower       = object.get_layer(15)->lslices;
+    const ExPolygons under_walls = diff_ex(tower, offset_ex(tower, - 3.f * width));
+    // The foundation reaches one line further in than the walls, for them to have an anchor.
+    const ExPolygons inside      = offset_ex(tower, - 5.f * width);
+    REQUIRE(area(inside) > 0.);
+    // The layer below the shoulder, and one below its solid shell where only the walls get a foundation.
+    for (const int idx_layer : {13, 10}) {
+        CAPTURE(idx_layer);
+        ExPolygons solid;
+        for (const LayerRegion *region : object.get_layer(idx_layer)->regions())
+            append(solid, to_expolygons(region->fill_surfaces.filter_by_types({stSubTop, stInternalSolid})));
+        // Up to a tenth, as the edge of the foundation may lie a fraction of a line off the face of the walls.
+        CHECK(area(diff_ex(under_walls, solid)) < 0.1 * area(under_walls));
+        CHECK(area(intersection_ex(inside, solid)) < 0.1 * area(inside));
+    }
+}
+
+TEST_CASE("A top surface narrower than two lines gets no sub-top surface below it", "[PrintObject][Regression]")
+{
+    // The three walls take 1.2 mm of the ledge around the tower, which leaves its infill narrower or wider than two lines.
+    const auto [ledge, sub_top] = GENERATE(std::pair<double, bool>{1.5, false}, std::pair<double, bool>{3., true});
+    CAPTURE(ledge);
+    auto config = internal_bridge_config("grid", 1);
+    config.set_deserialize_strict({{"ensure_walls_foundation", true}, {"wall_generator", "classic"}, {"wall_loops", 3}, {"top_shell_layers", 4}});
+    TriangleMesh mesh = make_cube(20. + 2. * ledge, 20. + 2. * ledge, 3);
+    // Tall enough for the solid infill below its own top surface to stay clear of the ledge.
+    TriangleMesh tower = make_cube(20, 20, 3);
+    tower.translate(float(ledge), float(ledge), 3);
+    mesh.merge(tower);
+    Print print;
+    init_and_process_print({mesh}, print, config);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 30);
+    REQUIRE(fill_surface_area(*object.get_layer(14), stTop) > 0.);
+    CHECK((fill_surface_area(*object.get_layer(13), stSubTop) > 0.) == sub_top);
+}
+
 TEST_CASE("Enabling separated infill recomputes body origins", "[PrintObject][InternalBridge][Regression]")
 {
     const std::string pattern = GENERATE("hilbertcurve", "octagramspiral", "archimedeanchords");

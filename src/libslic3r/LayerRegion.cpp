@@ -537,13 +537,15 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
     } else {
         // TODO: Maybe there is better solution when printing with zero perimeters, but this works reasonably well, given the situation
         shell_width   = float(SCALED_EPSILON);
-        expansion_min = float(SCALED_EPSILON);;
+        expansion_min = float(SCALED_EPSILON);
     }
 
     // Scaled expansions of the respective external surfaces.
-    float                           expansion_top           = shell_width * sqrt(2.);
-    float                           expansion_bottom        = expansion_top;
-    float                           expansion_bottom_bridge = expansion_top;
+    float                           expansion_bottom        = shell_width * sqrt(2.);
+    float                           expansion_top           = this->region().config().ensure_walls_foundation 
+                                                              ? (this->flow(frExternalPerimeter).scaled_width() + this->flow(frExternalPerimeter).scaled_spacing()) * 0.5 
+                                                              : expansion_bottom;
+    float                           expansion_bottom_bridge = expansion_bottom;
     // Expand by waves of expansion_step size (expansion_step is scaled), but with no more steps than max_nr_expansion_steps.
     const float                     expansion_step          = scaled<float>(0.1);
     // Don't take more than max_nr_steps for small expansion_step.
@@ -553,7 +555,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
 
     // Expand the top / bottom / bridge surfaces into the shell thickness solid infills.
     double     layer_thickness;
-    ExPolygons shells = union_ex(fill_surfaces_extract_expolygons(this->fill_surfaces.surfaces, { stInternalSolid }, layer_thickness));
+    ExPolygons shells = union_ex(fill_surfaces_extract_expolygons(this->fill_surfaces.surfaces, { stInternalSolid, stSubTop }, layer_thickness));
     ExPolygons sparse = union_ex(fill_surfaces_extract_expolygons(this->fill_surfaces.surfaces, {stInternal}, layer_thickness));
     ExPolygons top_expolygons = union_ex(fill_surfaces_extract_expolygons(this->fill_surfaces.surfaces, {stTop}, layer_thickness));
     const auto expansion_params_into_sparse_infill = RegionExpansionParameters::build(expansion_min, expansion_step, max_nr_expansion_steps);
@@ -638,7 +640,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
         }
     }
 
-//    this->fill_surfaces.remove_types({ stBottomBridge, stBottom, stTop, stInternal, stInternalSolid });
+//    this->fill_surfaces.remove_types({ stBottomBridge, stBottom, stTop, stInternal, stInternalSolid, stSubTop });
     this->fill_surfaces.clear();
     unsigned zones_expolygons_count = 0;
     for (const ExpansionZone& zone : expansion_zones)

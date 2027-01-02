@@ -311,6 +311,15 @@ std::string perimeter_start()
 
 } // namespace
 
+TEST_CASE("Every extrusion role is shown until the user hides it", "[GCodeViewer][Regression]")
+{
+    const libvgcode::Viewer viewer;
+    for (std::size_t role = 0; role < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++role) {
+        CAPTURE(role);
+        CHECK(viewer.is_extrusion_role_visible(static_cast<libvgcode::EGCodeExtrusionRole>(role)));
+    }
+}
+
 TEST_CASE("Overhang angles use WIDTH before the display cap", "[GCodeViewer][Overhang][Regression]")
 {
     using Tag = Slic3r::GCodeProcessor::ETags;

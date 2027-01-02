@@ -352,6 +352,7 @@ TEST_CASE("Between the end layers the shell view drops only the infill under the
     CHECK(keep_in_reduced_set(shell, true, move_of(EMoveType::Travel), false));
     CHECK(keep_in_reduced_set(shell, true, move_of(EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter), false));
     CHECK_FALSE(keep_in_reduced_set(shell, true, move_of(EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill), false));
+    CHECK_FALSE(keep_in_reduced_set(shell, true, move_of(EMoveType::Extrude, EGCodeExtrusionRole::SubTopSolidInfill), false));
     CHECK(keep_in_reduced_set(shell, false, move_of(EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill), false));
 }
 

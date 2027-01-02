@@ -464,6 +464,7 @@ static std::string to_string(libvgcode::EGCodeExtrusionRole role)
     case libvgcode::EGCodeExtrusionRole::Brim:                     { return _u8L("Brim"); }
     case libvgcode::EGCodeExtrusionRole::SupportTransition:        { return _u8L("Support transition"); }
     case libvgcode::EGCodeExtrusionRole::Mixed:                    { return _u8L("Mixed"); }
+    case libvgcode::EGCodeExtrusionRole::SubTopSolidInfill:        { return _u8L("Sub-top surface"); }
     default:                                                       { return _u8L("Unknown"); }
     }
 }
@@ -2018,7 +2019,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             libvgcode::EGCodeExtrusionRole::WipeTower,
             // ORCA
             libvgcode::EGCodeExtrusionRole::BottomSurface, libvgcode::EGCodeExtrusionRole::InternalBridgeInfill, libvgcode::EGCodeExtrusionRole::Brim,
-            libvgcode::EGCodeExtrusionRole::SupportTransition, libvgcode::EGCodeExtrusionRole::Mixed
+            libvgcode::EGCodeExtrusionRole::SupportTransition, libvgcode::EGCodeExtrusionRole::Mixed, libvgcode::EGCodeExtrusionRole::SubTopSolidInfill
             });
     m_paths_bounding_box = BoundingBoxf3(libvgcode::convert(bbox[0]).cast<double>(), libvgcode::convert(bbox[1]).cast<double>());
     m_max_bounding_box = m_paths_bounding_box;
@@ -4633,7 +4634,7 @@ void GCodeViewer::update_solid_model_colors(const libvgcode::Interval& whole_lay
     const std::initializer_list<Role> up_faces = { Role::TopSolidInfill };
     // a face that points down above the first layer is printed over air or over a support
     const std::initializer_list<Role> down_faces = { Role::BridgeInfill, Role::BottomSurface };
-    const std::initializer_list<Role> infill = { Role::InternalInfill, Role::SolidInfill, Role::TopSolidInfill, Role::BottomSurface,
+    const std::initializer_list<Role> infill = { Role::InternalInfill, Role::SolidInfill, Role::SubTopSolidInfill, Role::TopSolidInfill, Role::BottomSurface,
                                                  Role::BridgeInfill, Role::InternalBridgeInfill, Role::Ironing };
     for (size_t n = 0; n < volumes.size(); ++n) {
         const GLVolume* volume = volumes[n];
