@@ -5,41 +5,46 @@
 #include "libslic3r/PortableRandom.hpp"
 
 #include <cstddef>
-#include <unordered_map>
+#include <cstdint>
 #include <unordered_set>
 #include <random>
 #include <algorithm>
+#include <utility>
 #include <vector>
+
+#include <tbb/parallel_invoke.h>
 
 namespace Slic3r {
 
+static inline void prefetch([[maybe_unused]] const void *address)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_prefetch(address);
+#endif
+}
+
 void its_short_edge_collpase(indexed_triangle_set &mesh, size_t target_triangle_count) {
     // whenever vertex is removed, its mapping is update to the index of vertex with wich it merged
-    std::vector<size_t> vertices_index_mapping(mesh.vertices.size());
+    std::vector<uint32_t> vertices_index_mapping(mesh.vertices.size());
     for (size_t idx = 0; idx < vertices_index_mapping.size(); ++idx) {
         vertices_index_mapping[idx] = idx;
     }
     // Algorithm uses get_final_index query to get the actual vertex index. The query also updates all mappings on the way, essentially flattening the mapping
-    std::vector<size_t> flatten_queue;
-    auto get_final_index = [&vertices_index_mapping, &flatten_queue](const size_t &orig_index) {
-        flatten_queue.clear();
-        size_t idx = orig_index;
+    auto get_final_index = [&vertices_index_mapping](uint32_t orig_index) {
+        uint32_t idx = orig_index;
         while (vertices_index_mapping[idx] != idx) {
-            flatten_queue.push_back(idx);
             idx = vertices_index_mapping[idx];
         }
-        for (size_t i : flatten_queue) {
-            vertices_index_mapping[i] = idx;
+        while (vertices_index_mapping[orig_index] != idx) {
+            orig_index = std::exchange(vertices_index_mapping[orig_index], idx);
         }
         return idx;
-
     };
 
     // if face is removed, mark it here
     std::vector<bool> face_removal_flags(mesh.indices.size(), false);
 
-    std::vector<Vec3i32> triangles_neighbors = its_face_neighbors_par(mesh);
-
+    std::vector<Vec3i32> triangles_neighbors;
     // now compute vertices dot product - this is used during edge collapse,
     // to determine which vertex to remove and which to keep;  We try to keep the one with larger angle, because it defines the shape "more".
     // The min vertex dot product is lowest dot product of its normal with the normals of faces around it.
@@ -47,8 +52,11 @@ void its_short_edge_collpase(indexed_triangle_set &mesh, size_t target_triangle_
     // NOTE: This score is not updated, even though the decimation does change the mesh. It saves computation time, and there are no strong reasons to update.
     std::vector<float> min_vertex_dot_product(mesh.vertices.size(), 1);
     {
-        std::vector<Vec3f> face_normals = its_face_normals(mesh);
-        std::vector<Vec3f> vertex_normals = NormalUtils::create_normals(mesh);
+        std::vector<Vec3f> face_normals;
+        std::vector<Vec3f> vertex_normals;
+        tbb::parallel_invoke([&] { triangles_neighbors = its_face_neighbors_par(mesh); },
+                             [&] { face_normals = its_face_normals(mesh); },
+                             [&] { vertex_normals = NormalUtils::create_normals(mesh); });
 
         for (size_t face_idx = 0; face_idx < mesh.indices.size(); ++face_idx) {
             Vec3i32 t = mesh.indices[face_idx];
@@ -85,12 +93,12 @@ void its_short_edge_collpase(indexed_triangle_set &mesh, size_t target_triangle_
     };
 
     std::mt19937_64 generator { 27644437 };// default constant seed! so that results are deterministic
-    std::vector<size_t> face_indices(mesh.indices.size());
+    std::vector<uint32_t> face_indices(mesh.indices.size());
     for (size_t idx = 0; idx < face_indices.size(); ++idx) {
         face_indices[idx] = idx;
     }
     //tmp face indices used only for swapping
-    std::vector<size_t> tmp_face_indices(mesh.indices.size());
+    std::vector<uint32_t> tmp_face_indices(mesh.indices.size());
 
     float decimation_ratio = 1.0f; // decimation ratio updated in each iteration. it is number of removed triangles / number of all
     float edge_len = 0.2f; // Allowed collapsible edge size. Starts low, but is gradually increased
@@ -104,7 +112,20 @@ void its_short_edge_collpase(indexed_triangle_set &mesh, size_t target_triangle_
         portable::shuffle(face_indices.begin(), face_indices.end(), generator);
         
         int allowed_face_removals = int(face_indices.size()) - int(target_triangle_count);
-        for (const size_t &face_idx : face_indices) {
+        for (size_t position = 0; position < face_indices.size(); ++position) {
+            // Prefetch a face before its vertices, because finding the vertices reads the face.
+            if (position + 32 < face_indices.size()) {
+                prefetch(&mesh.indices[face_indices[position + 32]]);
+                prefetch(&triangles_neighbors[face_indices[position + 32]]);
+            }
+            if (position + 16 < face_indices.size()) {
+                for (int vertex_idx : mesh.indices[face_indices[position + 16]]) {
+                    prefetch(&vertices_index_mapping[vertex_idx]);
+                    prefetch(&mesh.vertices[vertex_idx]);
+                }
+            }
+
+            const uint32_t face_idx = face_indices[position];
             if (face_removal_flags[face_idx]) {
                 // if face already removed from previous collapses, skip (each collapse removes two triangles [at least] )
                 continue;
@@ -148,7 +169,7 @@ void its_short_edge_collpase(indexed_triangle_set &mesh, size_t target_triangle_
         // filter face_indices, remove those that have been collapsed
         size_t prev_size = face_indices.size();
         tmp_face_indices.clear();
-        for (size_t face_idx : face_indices) {
+        for (uint32_t face_idx : face_indices) {
             if (!face_removal_flags[face_idx]){
                 tmp_face_indices.push_back(face_idx);
             }
@@ -160,11 +181,11 @@ void its_short_edge_collpase(indexed_triangle_set &mesh, size_t target_triangle_
     }
 
     //Extract the result mesh
-    std::unordered_map<size_t, size_t> final_vertices_mapping;
+    std::vector<int> final_vertices_mapping(mesh.vertices.size(), -1);
     std::vector<Vec3f> final_vertices;
     std::vector<Vec3i32> final_indices;
     final_indices.reserve(face_indices.size());
-    for (size_t idx : face_indices) {
+    for (uint32_t idx : face_indices) {
         Vec3i32 final_face;
         for (size_t i = 0; i < 3; ++i) {
             final_face[i] = get_final_index(mesh.indices[idx][i]);
@@ -174,18 +195,19 @@ void its_short_edge_collpase(indexed_triangle_set &mesh, size_t target_triangle_
         }
 
         for (size_t i = 0; i < 3; ++i) {
-            if (final_vertices_mapping.find(final_face[i]) == final_vertices_mapping.end()) {
-                final_vertices_mapping[final_face[i]] = final_vertices.size();
+            int &final_vertex_idx = final_vertices_mapping[final_face[i]];
+            if (final_vertex_idx < 0) {
+                final_vertex_idx = int(final_vertices.size());
                 final_vertices.push_back(mesh.vertices[final_face[i]]);
             }
-            final_face[i] = final_vertices_mapping[final_face[i]];
+            final_face[i] = final_vertex_idx;
         }
 
         final_indices.push_back(final_face);
     }
 
-    mesh.vertices = final_vertices;
-    mesh.indices = final_indices;
+    mesh.vertices = std::move(final_vertices);
+    mesh.indices = std::move(final_indices);
 }
 
 } //namespace Slic3r
