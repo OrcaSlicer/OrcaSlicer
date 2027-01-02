@@ -30,6 +30,8 @@ add_executable(${_TEST_NAME}_tests
     test_gcode_text_view.cpp
     # The stops and colours of libvgcode's colour ranges, and the Overhang view's colours.
     test_libvgcode_color_range.cpp
+    test_path_preview_playback.cpp
+    test_path_preview_timeline.cpp
     # The reduced toolpath set's end bands, from libvgcode's layer table.
     test_libvgcode_layers.cpp
     # The vertex that stands for a role when the solid model takes the toolpaths' colours.
