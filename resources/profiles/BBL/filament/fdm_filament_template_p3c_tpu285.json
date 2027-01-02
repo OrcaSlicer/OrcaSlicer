@@ -1,0 +1,103 @@
+{
+	"type": "filament",
+	"name": "fdm_filament_template_p3c_tpu285",
+	"from": "system",
+	"instantiation": "false",
+	"eng_plate_temp": [
+		"35"
+	],
+	"eng_plate_temp_initial_layer": [
+		"35"
+	],
+	"filament_change_length": [
+		"0"
+	],
+	"filament_change_length_nc": [
+		"0"
+	],
+	"filament_dev_drying_cooling_temperature": [
+		"100"
+	],
+	"filament_diameter": [
+		"2.85"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive TPU285"
+	],
+	"filament_pre_cooling_temperature": [
+		"195"
+	],
+	"filament_pre_cooling_temperature_nc": [
+		"195"
+	],
+	"filament_prime_tower_speed_factor_curve": [
+		"0.28,0.35,0.7"
+	],
+	"filament_prime_volume": [
+		"70"
+	],
+	"filament_ramming_travel_time": [
+		"20"
+	],
+	"filament_ramming_travel_time_nc": [
+		"20"
+	],
+	"filament_ramming_volumetric_speed": [
+		"0.7"
+	],
+	"filament_wipe": [
+		"1"
+	],
+	"slow_down_layer_time": [
+		"14"
+	],
+	"volumetric_speed_coefficients": [
+		"-72.1736 -8.8086 10.6201 29.6592 9.9286 -3.3920"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n"
+	],
+	"filament_dev_ams_drying_ams_limitations": [
+		"1",
+		"2",
+		"3"
+	],
+	"filament_dev_ams_drying_heat_distortion_temperature": [
+		"45",
+		"45",
+		"70",
+		"70"
+	],
+	"filament_dev_ams_drying_temperature": [
+		"65",
+		"75",
+		"45",
+		"45",
+		"75",
+		"65",
+		"75",
+		"65"
+	],
+	"filament_dev_ams_drying_time": [
+		"12",
+		"18",
+		"12",
+		"18",
+		"18",
+		"18",
+		"18",
+		"18"
+	],
+	"filament_dev_drying_softening_temperature": [
+		"50",
+		"50",
+		"70",
+		"70"
+	],
+	"filament_preheat_temperature_delta": [
+		"10"
+	]
+}

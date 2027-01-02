@@ -19,6 +19,7 @@
 
 namespace Slic3r {
 struct GCodeProcessorResult;
+class PresetBundle;
 namespace Test {
 
 constexpr double MM_PER_MIN = 60.0;
@@ -73,6 +74,9 @@ inline TriangleMesh cube(double size) { return make_cube(size, size, size); }
 
 // A Model holding one object built from `mesh`.
 Slic3r::Model model(const std::string& model_name, TriangleMesh&& _mesh);
+
+// The vendor's system presets on top of the filament library's, loaded once per vendor from the shipped profiles.
+PresetBundle &vendor_bundle(const std::string &vendor);
 
 // Single-nozzle, `filaments`-filament config from defaults; `extra` is applied last.
 DynamicPrintConfig multifilament_config(unsigned int filaments,

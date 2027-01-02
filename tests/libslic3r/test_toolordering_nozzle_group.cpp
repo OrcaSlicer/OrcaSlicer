@@ -2313,6 +2313,35 @@ TEST_CASE("A custom rack map gives each filament a hotend of the size it is slic
     CHECK(problem->filament == 1);
 }
 
+// A 2.85 mm filament can't go on a Standard hotend even when its settings are for one, as in a user copy of a 1.75 mm
+// preset set to 2.85 mm.
+TEST_CASE("A custom rack map keeps a filament off a hotend of the other filament size", "[MultiNozzle][TPU285]")
+{
+    std::vector<MultiNozzleUtils::NozzleInfo> list(2);
+    for (MultiNozzleUtils::NozzleInfo &hotend : list) {
+        hotend.installed = true;
+        hotend.diameter  = "0.4";
+    }
+    list[0].volume_type = nvtStandard;
+    list[1].volume_type = nvtTPU285;
+    const std::vector<int> capacities{1, 1};
+    // The filament has settings for both hotends, so only its size stops it.
+    DynamicPrintConfig config;
+    config.set_key_value("filament_diameter", new ConfigOptionFloats({2.85}));
+    config.set_key_value("filament_extruder_variant", new ConfigOptionStrings({"Direct Drive Standard", "Direct Drive TPU285"}));
+    config.set_key_value("filament_self_index", new ConfigOptionInts({1, 1}));
+    const std::map<int, std::set<NozzleVolumeType>> unprintable =
+        filament_unprintable_flow(config, {"Direct Drive Standard", "Direct Drive TPU285"}, {0});
+
+    const auto problem = MultiNozzleUtils::check_rack_map(list, capacities, true, {0}, {{0}}, unprintable);
+    REQUIRE(problem.has_value());
+    CHECK(problem->kind == MultiNozzleUtils::RackMapProblem::Kind::NoSettings);
+    CHECK(problem->hotend == 0);
+    CHECK(problem->filament == 0);
+    CHECK_FALSE(MultiNozzleUtils::check_rack_map(list, capacities, true, {1}, {{0}}, unprintable).has_value());
+    CHECK(MultiNozzleUtils::place_filaments_on_rack(list, capacities, {0}, {{0}}, unprintable) == std::vector<int>{1});
+}
+
 TEST_CASE("A print with one nozzle size leaves out the hotends of another size", "[MultiNozzle]")
 {
     std::vector<MultiNozzleUtils::NozzleInfo> list(3);

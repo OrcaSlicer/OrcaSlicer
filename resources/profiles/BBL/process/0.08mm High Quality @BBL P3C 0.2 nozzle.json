@@ -9,6 +9,14 @@
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],
+	"print_extruder_id": [
+		"1",
+		"1"
+	],
+	"print_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow"
+	],
 	"description": "High quality profile for 0.2mm nozzle, prioritizing print quality.",
 	"bridge_speed": [
 		"50",

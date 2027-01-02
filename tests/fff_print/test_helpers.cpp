@@ -1,10 +1,12 @@
 #include "test_helpers.hpp"
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PresetBundle.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -16,10 +18,13 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <set>
 #include <string>
 
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/path.hpp>
 #include <libslic3r/ModelArrange.hpp>
 #include <unordered_map>
 #include <utility>
@@ -28,6 +33,23 @@
 #include "test_utils.hpp"
 
 namespace Slic3r { namespace Test {
+
+PresetBundle &vendor_bundle(const std::string &vendor)
+{
+    static std::map<std::string, std::unique_ptr<PresetBundle>> bundles;
+    auto                                                        &bundle = bundles[vendor];
+    if (!bundle) {
+        auto                          loaded = std::make_unique<PresetBundle>();
+        const boost::filesystem::path dir(PROFILES_DIR);
+        const auto                    errors = loaded->load_vendors({{PresetBundle::ORCA_FILAMENT_LIBRARY, dir}, {vendor, dir}},
+                                                                    ForwardCompatibilitySubstitutionRule::EnableSilent, false)
+                                .second;
+        INFO("load errors: " << errors);
+        REQUIRE(errors.empty());
+        bundle = std::move(loaded);
+    }
+    return *bundle;
+}
 
 const std::unordered_map<TestMesh, const char*, TestMeshHash> mesh_names {
     std::pair<TestMesh, const char*>(TestMesh::A,						"A"),

@@ -387,6 +387,13 @@ std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology)
     return list;
 }
 
+std::vector<int> grouping_filament_volume_map(FilamentMapMode mode, const std::vector<int> &filament_volume_map, size_t filament_count)
+{
+    if (mode == FilamentMapMode::fmmManual && filament_volume_map.size() == filament_count)
+        return filament_volume_map;
+    return std::vector<int>(filament_count, (int)(NozzleVolumeType::nvtHybrid));
+}
+
 std::vector<NozzleInfo> build_nozzle_list(double diameter, const std::vector<int>& filament_nozzle_map, const std::vector<int>& filament_volume_map, const std::vector<int>& filament_map)
 {
     std::string diameter_str = format_diameter_to_str(diameter);

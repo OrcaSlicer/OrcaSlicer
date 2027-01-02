@@ -391,5 +391,19 @@ namespace FilamentGroupUtils
         }
         return res;
     }
+
+    bool filament_diameter_matches_nozzle_volume(float filament_diameter, NozzleVolumeType volume_type)
+    {
+        if (filament_diameter <= 0.f)
+            return true;
+        const bool uses_285_filament = filament_diameter > 2.5f;
+        const bool uses_285_path     = volume_type == NozzleVolumeType::nvtTPU285;
+        return uses_285_filament == uses_285_path;
+    }
+
+    bool nozzle_diameter_matches_selection(const std::string &selected, const std::string &nozzle_diameter)
+    {
+        return selected.empty() || selected == nozzle_diameter;
+    }
 }
 }

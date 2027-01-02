@@ -9,6 +9,17 @@
 		"0.2"
 	],
 	"printer_variant": "0.2",
+	"extruder_variant_list": [
+		"Direct Drive Standard,Direct Drive High Flow"
+	],
+	"printer_extruder_id": [
+		"1",
+		"1"
+	],
+	"printer_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow"
+	],
 	"default_filament_profile": [
 		"Bambu PLA Basic @BBL P3C 0.2 nozzle"
 	],

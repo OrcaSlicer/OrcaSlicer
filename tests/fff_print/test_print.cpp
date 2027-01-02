@@ -28,6 +28,8 @@
 #include <catch2/catch_all.hpp>
 
 #include "libslic3r/Machine.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/Layer.hpp"
@@ -49,6 +51,10 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
@@ -59,7 +65,10 @@
 
 #include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <cstdlib>
+#include <set>
 #include <sstream>
 #include <atomic>
 #include <chrono>
@@ -4542,4 +4551,459 @@ TEST_CASE("Changing overhang metadata invalidates only G-code export", "[Print][
     CHECK(print.is_step_done(psSkirtBrim));
     CHECK(print.objects().front()->is_step_done(posSlice));
     CHECK(print.objects().front()->is_step_done(posPerimeters));
+}
+
+namespace {
+
+// The config the plater slices for the filaments on a P3C 0.4 nozzle with 0.20mm Standard, whose rack holds the hotends
+// that extruder_nozzle_stats lists, or the rack synced_rack gives, as the plater stores a rack synced from the printer.
+// The filaments' flow types come from the project, as the plater picks them.
+DynamicPrintConfig p3c_config(const std::vector<std::string> &filaments, const std::string &nozzle_volume_type,
+                              const std::string &extruder_nozzle_stats, const MultiNozzleRackSlots *synced_rack = nullptr)
+{
+    const std::string printer = "Bambu Lab P3C 0.4 nozzle";
+    const std::string process = "0.20mm Standard @BBL P3C";
+    PresetBundle     &bundle  = vendor_bundle("BBL");
+    bundle.project_config.apply_only(FullPrintConfig::defaults(), bundle.project_config.keys());
+    REQUIRE(bundle.printers.select_preset_by_name(printer, true));
+    REQUIRE(bundle.prints.select_preset_by_name(process, true));
+    REQUIRE(bundle.filaments.select_preset_by_name(filaments.front(), true));
+    REQUIRE(bundle.printers.get_selected_preset_name() == printer);
+    REQUIRE(bundle.prints.get_selected_preset_name() == process);
+    REQUIRE(bundle.filaments.get_selected_preset_name() == filaments.front());
+    bundle.set_num_filaments(unsigned(filaments.size()));
+    bundle.filament_presets = filaments;
+    bundle.project_config.set_deserialize_strict("nozzle_volume_type", nozzle_volume_type);
+    bundle.project_config.set_deserialize_strict("extruder_nozzle_stats", extruder_nozzle_stats);
+    // The bundle is shared, so a synced rack is dropped again once the config is built.
+    bundle.set_synced_multi_nozzle_rack(synced_rack != nullptr ? *synced_rack : MultiNozzleRackSlots());
+    std::vector<int> filament_maps(filaments.size(), 1);
+    const std::vector<int> volume_maps = bundle.get_default_nozzle_volume_types_for_filaments(filament_maps);
+    // Skips applying the extruders, which Print::apply() does, as in the plater.
+    DynamicPrintConfig config = bundle.full_config(false, filament_maps, volume_maps);
+    bundle.set_synced_multi_nozzle_rack(MultiNozzleRackSlots());
+    return config;
+}
+
+DynamicPrintConfig p3c_config(const std::string &filament, const std::string &nozzle_volume_type, const std::string &extruder_nozzle_stats,
+                              const MultiNozzleRackSlots *synced_rack = nullptr)
+{
+    return p3c_config(std::vector<std::string>{filament}, nozzle_volume_type, extruder_nozzle_stats, synced_rack);
+}
+
+// One hotend of a rack in the project's per-slot rack keys, which put the hotends at the rack positions in their order.
+struct RackHotend
+{
+    NozzleVolumeType flow_type;
+    double           diameter;
+};
+
+void set_rack_slots(DynamicPrintConfig &config, const std::vector<RackHotend> &hotends)
+{
+    std::string types, diameters, slots;
+    for (size_t i = 0; i < hotends.size(); ++i) {
+        const std::string sep = i == 0 ? "" : ",";
+        types += sep + get_nozzle_volume_type_string(hotends[i].flow_type);
+        diameters += sep + float_to_string_decimal_point(hotends[i].diameter);
+        slots += sep + std::to_string(i);
+    }
+    config.set_deserialize_strict({
+        { "extruder_nozzle_count",       std::to_string(hotends.size()) },
+        { "extruder_nozzle_volume_type", types },
+        { "extruder_nozzle_diameter",    diameters },
+        { "extruder_nozzle_slot",        slots },
+    });
+}
+
+// A box in the middle of the bed, a 10 mm cube unless size is given, applied to print.
+void apply_centered_cube(Print &print, Model &model, const DynamicPrintConfig &config, const Vec3d &size = Vec3d(10., 10., 10.))
+{
+    model.clear_objects();
+    ModelObject *object = model.add_object();
+    object->name        = "cube.stl";
+    object->add_volume(make_cube(size.x(), size.y(), size.z()));
+    object->add_instance()->set_offset(to_3d(BoundingBoxf(config.option<ConfigOptionPoints>("printable_area")->values).center(), 0.));
+    object->ensure_on_bed();
+    print.set_machine(Machine::from_bambu_flag(true));
+    print.apply(model, config);
+}
+
+// What Print::validate() says about the filament's size on the hotends it may print on.
+enum class SizeCheck { Accepted, NoHotend, Pinned };
+
+// Checks error against the expected outcome of the hotend size check.
+void check_size_error(const StringObjectException &error, SizeCheck expected)
+{
+    CAPTURE(error.string);
+    switch (expected) {
+    case SizeCheck::Accepted: CHECK(error.string.empty()); break;
+    case SizeCheck::NoHotend:
+        CHECK(error.opt_key == "filament_diameter");
+        CHECK_FALSE(error.is_warning);
+        break;
+    case SizeCheck::Pinned:
+        CHECK(error.opt_key == "filament_volume_map");
+        CHECK_THAT(error.string, Catch::Matchers::StartsWith("The filament map sets filament 1 to a "));
+        CHECK_FALSE(error.is_warning);
+        break;
+    }
+}
+
+StringObjectException validate_p3c(const DynamicPrintConfig &config)
+{
+    Print print;
+    Model model;
+    apply_centered_cube(print, model, config);
+    return print.validate();
+}
+
+const std::string P3C_PLA = "Bambu PLA Basic @BBL P3C";
+const std::string P3C_TPU = "Bambu TPU 75A(2.85mm) @BBL P3C";
+
+std::string volume_map(NozzleVolumeType type) { return std::to_string(int(type)); }
+
+} // namespace
+
+// A TPU285 hotend feeds 2.85 mm filament, and no other hotend can.
+TEST_CASE("Validation accepts a filament only on a usable hotend of its diameter", "[Print][validate][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    const std::string pla = P3C_PLA, tpu = P3C_TPU;
+    const std::string standard = volume_map(nvtStandard), tpu285 = volume_map(nvtTPU285);
+    // The rack holds the hotends extruder_nozzle_stats lists, Standard ones before the TPU285 one. The Manual mode pins
+    // the filament to the flow type filament_volume_map gives it when the map has one entry per filament; an Auto mode,
+    // or a map of another size, leaves the filament on any flow type.
+    const auto [filament, nozzle_volume_type, stats, map_mode, filament_volume_map, expected] =
+        GENERATE_COPY(table<std::string, std::string, std::string, std::string, std::string, SizeCheck>({
+            {pla, "Standard", "Standard#7", "Auto For Flush", standard, SizeCheck::Accepted},
+            {tpu, "Standard", "Standard#7", "Auto For Flush", standard, SizeCheck::NoHotend},
+            {tpu, "High Flow", "High Flow#7", "Auto For Match", volume_map(nvtHighFlow), SizeCheck::NoHotend},
+            {tpu, "Hybrid", "Standard#6|TPU285#1", "Auto For Flush", standard, SizeCheck::Accepted},
+            {pla, "Hybrid", "Standard#6|TPU285#1", "Auto For Flush", tpu285, SizeCheck::Accepted},
+            {pla, "TPU285", "TPU285#7", "Auto For Flush", tpu285, SizeCheck::NoHotend},
+            {tpu, "Hybrid", "Standard#6|TPU285#1", "Manual", standard, SizeCheck::Pinned},
+            {tpu, "Hybrid", "Standard#6|TPU285#1", "Manual", tpu285, SizeCheck::Accepted},
+            {pla, "Hybrid", "Standard#6|TPU285#1", "Manual", tpu285, SizeCheck::Pinned},
+            {pla, "Hybrid", "Standard#6|TPU285#1", "Manual", standard, SizeCheck::Accepted},
+        }));
+    CAPTURE(filament, nozzle_volume_type, stats, map_mode, filament_volume_map);
+    DynamicPrintConfig config = p3c_config(filament, nozzle_volume_type, stats);
+    config.set_deserialize_strict("filament_map_mode", map_mode);
+    config.set_deserialize_strict("filament_volume_map", filament_volume_map);
+    REQUIRE_THAT(config.opt_float("filament_diameter", 0), Catch::Matchers::WithinAbs(filament == tpu ? 2.85 : 1.75, 1e-6));
+    REQUIRE(config.option<ConfigOptionInts>("filament_volume_map")->serialize() == filament_volume_map);
+    check_size_error(validate_p3c(config), expected);
+}
+
+// The grouping ignores a filament_volume_map that hasn't one entry per filament, such as a stale one from a project.
+TEST_CASE("Validation leaves a filament unpinned by a filament map of the wrong size", "[Print][validate][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // The cube prints with filament 1, 2.85 mm TPU. The map pins only one filament, to Standard.
+    DynamicPrintConfig config = p3c_config({P3C_TPU, P3C_PLA}, "Hybrid", "Standard#6|TPU285#1");
+    config.set_deserialize_strict({
+        { "filament_map_mode",   "Manual" },
+        { "filament_volume_map", volume_map(nvtStandard) },
+    });
+    REQUIRE(config.option<ConfigOptionFloats>("filament_diameter")->values.size() == 2);
+    REQUIRE(config.option<ConfigOptionInts>("filament_volume_map")->values.size() == 1);
+    check_size_error(validate_p3c(config), SizeCheck::Accepted);
+}
+
+TEST_CASE("Validation counts a TPU285 hotend in the first rack position", "[Print][validate][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // The printer has a 0.4 nozzle, so the grouping leaves out the six 0.6 Standard hotends and only the 0.4 TPU285
+    // hotend in the first position is usable.
+    const auto [filament, map_mode, expected] = GENERATE_COPY(table<std::string, std::string, SizeCheck>({
+        {P3C_TPU, "Auto For Flush", SizeCheck::Accepted},
+        {P3C_PLA, "Auto For Match", SizeCheck::NoHotend},
+    }));
+    CAPTURE(filament, map_mode);
+    DynamicPrintConfig config = p3c_config(filament, "Hybrid", "Standard#6|TPU285#1");
+    set_rack_slots(config, {{nvtTPU285, 0.4}, {nvtStandard, 0.6}, {nvtStandard, 0.6}, {nvtStandard, 0.6},
+                            {nvtStandard, 0.6}, {nvtStandard, 0.6}, {nvtStandard, 0.6}});
+    config.set_deserialize_strict("filament_map_mode", map_mode);
+    config.set_key_value("multi_nozzle_diameter_mode", new ConfigOptionBool(false));
+    REQUIRE_THAT(config.opt_float("nozzle_diameter", 0), Catch::Matchers::WithinAbs(0.4, 1e-6));
+    Print print;
+    Model model;
+    apply_centered_cube(print, model, config);
+    REQUIRE(print.topology()->nozzles.size() == 7);
+    REQUIRE(print.topology()->nozzles.front().flow_type == nvtTPU285);
+    REQUIRE_THAT(print.topology()->nozzles.front().diameter, Catch::Matchers::WithinAbs(0.4, 1e-6));
+    check_size_error(print.validate(), expected);
+}
+
+// With multi nozzle diameter mode off the slice is for the printer's nozzle diameter, and the grouping uses no hotend of
+// another size. With it on, a filament prints on hotends of the size chosen for it.
+TEST_CASE("Validation counts only the hotends of the nozzle size the filament is sliced for", "[Print][validate][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    const auto [multi_diameter_mode, filament_nozzle_size, expected] = GENERATE(table<bool, std::string, SizeCheck>({
+        {false, "", SizeCheck::NoHotend},
+        {true, "0.6", SizeCheck::Accepted},
+        {true, "0.4", SizeCheck::NoHotend},
+    }));
+    CAPTURE(multi_diameter_mode, filament_nozzle_size);
+    // A 0.6 TPU285 hotend and six 0.4 Standard hotends on the 0.4 nozzle printer.
+    DynamicPrintConfig config = p3c_config(P3C_TPU, "Hybrid", "Standard#6|TPU285#1");
+    set_rack_slots(config, {{nvtTPU285, 0.6}, {nvtStandard, 0.4}, {nvtStandard, 0.4}, {nvtStandard, 0.4},
+                            {nvtStandard, 0.4}, {nvtStandard, 0.4}, {nvtStandard, 0.4}});
+    config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+    config.set_key_value("multi_nozzle_diameter_mode", new ConfigOptionBool(multi_diameter_mode));
+    config.set_key_value("filament_diameter_map", new ConfigOptionStrings({filament_nozzle_size}));
+    check_size_error(validate_p3c(config), expected);
+}
+
+// Nozzle Manual puts each filament on the rack position filament_nozzle_map names. The filament map dialog checks that
+// position against the rack, so validation keeps the plate sliceable and Slice can open the dialog to fix the map.
+TEST_CASE("Validation leaves a Nozzle Manual map to the filament map dialog", "[Print][validate][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // Each map puts the filament on a hotend of the other filament size. With Standard#6|TPU285#1, positions 0 to 5 hold
+    // Standard hotends and position 6 the TPU285 hotend; with Standard#7 the rack has no hotend for 2.85 mm filament.
+    const auto [filament, nozzle_volume_type, stats, filament_volume_map, filament_nozzle_map] =
+        GENERATE_COPY(table<std::string, std::string, std::string, std::string, std::string>({
+            {P3C_TPU, "Hybrid", "Standard#6|TPU285#1", volume_map(nvtStandard), "0"},
+            {P3C_PLA, "Hybrid", "Standard#6|TPU285#1", volume_map(nvtTPU285), "6"},
+            {P3C_TPU, "Standard", "Standard#7", volume_map(nvtStandard), "0"},
+        }));
+    CAPTURE(filament, nozzle_volume_type, stats, filament_volume_map, filament_nozzle_map);
+    DynamicPrintConfig config = p3c_config(filament, nozzle_volume_type, stats);
+    config.set_deserialize_strict({
+        { "filament_map_mode",   "Nozzle Manual" },
+        { "filament_map",        "1" },
+        { "filament_volume_map", filament_volume_map },
+        { "filament_nozzle_map", filament_nozzle_map },
+    });
+    Print print;
+    Model model;
+    apply_centered_cube(print, model, config);
+    REQUIRE(print.config().filament_map_mode.value == fmmNozzleManual);
+    REQUIRE(print.topology()->nozzles.size() == 7);
+    const MachineTopology::Nozzle &mapped = print.topology()->nozzles[size_t(std::stoi(filament_nozzle_map))];
+    REQUIRE(mapped.installed);
+    REQUIRE_FALSE(FilamentGroupUtils::filament_diameter_matches_nozzle_volume(float(config.opt_float("filament_diameter", 0)), mapped.flow_type));
+    check_size_error(print.validate(), SizeCheck::Accepted);
+}
+
+TEST_CASE("Validation skips the hotend size check on a rack with no hotend installed", "[Print][validate][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // The printer reports seven empty rack positions.
+    ReportedCapabilities reported;
+    for (int addr = 0; addr < 7; ++addr) {
+        MachineTopology::Nozzle empty;
+        empty.addr_id   = addr;
+        empty.installed = false;
+        reported.nozzles.push_back(empty);
+    }
+    const DynamicPrintConfig config = p3c_config(P3C_TPU, "Standard", "Standard#7");
+    Print print;
+    Model model;
+    print.set_reported_capabilities(reported);
+    apply_centered_cube(print, model, config);
+    REQUIRE(print.topology()->nozzles.size() == 7);
+    REQUIRE(std::none_of(print.topology()->nozzles.begin(), print.topology()->nozzles.end(),
+                         [](const MachineTopology::Nozzle &nozzle) { return nozzle.installed; }));
+    check_size_error(print.validate(), SizeCheck::Accepted);
+}
+
+// The plater stores a rack synced from the printer in the project's per-slot rack keys.
+TEST_CASE("Validation refuses 2.85 mm filament on a rack synced from a printer with no TPU285 hotend", "[Print][validate][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // The two hotends of the P3C report in tests/slic3rutils (an HS01 0.4 and an HH01 0.6 hotend), as the rack sync
+    // collects them.
+    MultiNozzleRackSlots rack;
+    rack.counts       = {2};
+    rack.volume_types = {int(nvtStandard), int(nvtHighFlow)};
+    rack.diameters    = {0.4, 0.6};
+    rack.slots        = {0, 1};
+    const DynamicPrintConfig config = p3c_config(P3C_TPU, "Hybrid", "", &rack);
+    REQUIRE(config.option<ConfigOptionInts>("extruder_nozzle_slot")->values == rack.slots);
+    check_size_error(validate_p3c(config), SizeCheck::NoHotend);
+}
+
+TEST_CASE("Validation accepts 2.85 mm filament on a Standard hotend of a printer that offers no TPU285 hotend", "[Print][validate]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "filament_diameter",  "2.85" },
+        { "nozzle_volume_type", "Standard" },
+    });
+    REQUIRE(get_extruder_supported_nozzle_volume_types(config, 0).count(nvtTPU285) == 0);
+
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = validate_cubes(config, warnings);
+    CHECK(err.string.empty());
+}
+
+// A TPU285 hotend has a 2.85 mm filament path and no other hotend takes 2.85 mm filament, whatever flow types the
+// filament's settings are for.
+TEST_CASE("A filament can't print on the flow types of the other filament size", "[Print][TPU285]")
+{
+    const std::vector<std::string> with_tpu285{"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive TPU285"};
+    const std::vector<std::string> without_tpu285{"Direct Drive Standard", "Direct Drive High Flow"};
+    // Filament 1 has settings for every flow type, so only its size restricts it. Filament 2 is 2.85 mm with Standard
+    // settings only, and is not used.
+    const auto unprintable = [](double diameter, bool declares_variants, const std::vector<std::string> &printer_variants) {
+        DynamicPrintConfig config;
+        config.set_key_value("filament_diameter", new ConfigOptionFloats({diameter, 2.85}));
+        if (declares_variants) {
+            config.set_key_value("filament_extruder_variant",
+                                 new ConfigOptionStrings({"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive TPU285",
+                                                          "Direct Drive Standard"}));
+            config.set_key_value("filament_self_index", new ConfigOptionInts({1, 1, 1, 2}));
+        }
+        return filament_unprintable_flow(config, printer_variants, {0});
+    };
+    using Flows = std::map<int, std::set<NozzleVolumeType>>;
+    for (const bool declares_variants : {true, false}) {
+        CAPTURE(declares_variants);
+        CHECK(unprintable(2.85, declares_variants, with_tpu285) == Flows{{0, {nvtStandard, nvtHighFlow}}});
+        CHECK(unprintable(1.75, declares_variants, with_tpu285) == Flows{{0, {nvtTPU285}}});
+        // A printer with no TPU285 hotend takes its one filament size on every hotend.
+        CHECK(unprintable(2.85, declares_variants, without_tpu285).empty());
+    }
+}
+
+const std::vector<std::string> P3C_TPU285_PRESETS = {
+    "Bambu TPU 75A(2.85mm) @BBL P3C",          "Bambu TPU 75A(2.85mm) @BBL P3C 0.6 nozzle",
+    "Bambu TPU 75A(2.85mm) @BBL P3C 0.8 nozzle", "Generic TPU(2.85mm) @BBL P3C 0.4 nozzle",
+    "Generic TPU(2.85mm) @BBL P3C 0.6 nozzle",  "Generic TPU(2.85mm) @BBL P3C 0.8 nozzle"};
+
+// Each preset sets retraction_distances_when_ec itself: an include adds only the keys whose value differs from the
+// option's default, and 10 is the default, so a template's 10 would be dropped and fdm_filament_common's 0 would load.
+TEST_CASE("The P3C 2.85 mm TPU presets retract 10 mm before a hotend change", "[Print][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    PresetBundle &bundle = vendor_bundle("BBL");
+    for (const std::string &name : P3C_TPU285_PRESETS) {
+        CAPTURE(name);
+        const Preset *preset = bundle.filaments.find_preset(name);
+        REQUIRE(preset != nullptr);
+        CHECK(preset->config.option<ConfigOptionFloatsNullable>("retraction_distances_when_ec")->values == std::vector<double>{10.});
+    }
+}
+
+TEST_CASE("The P3C 2.85 mm TPU presets load the filament size and variant of their TPU285 template", "[Print][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    PresetBundle &bundle = vendor_bundle("BBL");
+    for (const std::string &name : P3C_TPU285_PRESETS) {
+        CAPTURE(name);
+        const Preset *preset = bundle.filaments.find_preset(name);
+        REQUIRE(preset != nullptr);
+        const DynamicPrintConfig &config = preset->config;
+        CHECK(config.option<ConfigOptionFloats>("filament_diameter")->values == std::vector<double>{2.85});
+        CHECK(config.option<ConfigOptionStrings>("filament_extruder_variant")->values == std::vector<std::string>{"Direct Drive TPU285"});
+    }
+}
+
+TEST_CASE("The P3C slices its 2.85 mm TPU preset on its TPU285 hotend with E for 2.85 mm filament", "[Print][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // A rack of six Standard hotends and one TPU285 hotend.
+    DynamicPrintConfig config = p3c_config(P3C_TPU, "Hybrid", "Standard#6|TPU285#1");
+    REQUIRE_THAT(config.opt_float("filament_diameter", 0), Catch::Matchers::WithinAbs(2.85, 1e-6));
+    REQUIRE(config.option<ConfigOptionStrings>("filament_extruder_variant")->values == std::vector<std::string>{"Direct Drive TPU285"});
+    // The values of the preset's TPU285 variant.
+    CHECK_THAT(config.opt_float("filament_flow_ratio", 0), Catch::Matchers::WithinAbs(1.15, 1e-6));
+    CHECK_THAT(config.opt_float("filament_max_volumetric_speed", 0), Catch::Matchers::WithinAbs(10., 1e-6));
+
+    // Only the model's extrusions are measured: relative E, and no start, end or change G-code. Retractions and the
+    // moves that restore them do not extrude along a line. The gap infill speed is the process's for the hotend: no
+    // volumetric limit or layer cooling slows it.
+    config.set_deserialize_strict({
+        { "machine_start_gcode",           "" },
+        { "machine_end_gcode",             "" },
+        { "layer_change_gcode",            "" },
+        { "change_filament_gcode",         "" },
+        { "time_lapse_gcode",              "" },
+        { "enable_prime_tower",            "0" },
+        { "use_relative_e_distances",      "1" },
+        { "filament_max_volumetric_speed", "1000" },
+        { "slow_down_for_layer_cooling",   "0" },
+        { "wall_generator",                "classic" },
+    });
+    // A bar narrower than four walls, which leaves a gap between them.
+    const Vec3d BAR(10., 2., 3.);
+    auto extruded = [](const std::string &gcode) {
+        double     total = 0.;
+        GCodeReader reader;
+        reader.parse_buffer(gcode, [&total](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            if ((line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3")) && line.has_e() && line.e() > 0.f && line.dist_XY(self) > 0.f)
+                total += line.e();
+        });
+        return total;
+    };
+    // The feedrates of the gap infill extrusions above the first layer.
+    auto gap_infill_feedrates = [](const std::string &gcode) {
+        std::set<int> feedrates;
+        bool          gap_infill = false;
+        int           layer      = 0;
+        GCodeReader   reader;
+        reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            const std::string_view raw = line.raw();
+            if (boost::starts_with(raw, "; CHANGE_LAYER"))
+                ++layer;
+            else if (boost::starts_with(raw, "; FEATURE: "))
+                gap_infill = raw == "; FEATURE: Gap infill";
+            else if (gap_infill && layer > 1 && line.cmd_is("G1") && line.has_e() && line.e() > 0.f && line.dist_XY(self) > 0.f)
+                feedrates.insert(int(std::lround(line.has_f() ? line.f() : self.f())));
+        });
+        return feedrates;
+    };
+    Print print;
+    Model model;
+    apply_centered_cube(print, model, config, BAR);
+    const StringObjectException error = print.validate();
+    INFO("validate: " << error.string);
+    REQUIRE(error.string.empty());
+    const std::string tpu_gcode = Test::gcode(print);
+    const double      tpu_e     = extruded(tpu_gcode);
+    REQUIRE(tpu_e > 0.);
+    // The grouping puts the filament on the TPU285 hotend.
+    const auto group = print.get_layered_nozzle_group_result();
+    REQUIRE(group != nullptr);
+    const auto nozzle = group->get_nozzle_for_filament(0);
+    REQUIRE(nozzle.has_value());
+    CHECK(nozzle->volume_type == nvtTPU285);
+    // The slice reads the process's column for that hotend.
+    const std::vector<std::string> &variants = print.full_print_config().option<ConfigOptionStrings>("print_extruder_variant")->values;
+    const int                       column   = print.get_nozzle_config_index(0, 0);
+    CAPTURE(variants, column);
+    REQUIRE(column >= 0);
+    REQUIRE(size_t(column) < variants.size());
+    CHECK(variants[size_t(column)] == "Direct Drive TPU285");
+    // 0.20mm Standard prints gap infill at 150 mm/s with a TPU285 hotend, and at 250 mm/s with a Standard one.
+    CHECK(gap_infill_feedrates(tpu_gcode) == std::set<int>{9000});
+
+    // The same print with 1.75 mm filament, which prints on a Standard hotend and needs more E for each mm of line by
+    // the ratio of the filament areas.
+    config.set_deserialize_strict("filament_diameter", "1.75");
+    Print reference;
+    Model reference_model;
+    apply_centered_cube(reference, reference_model, config, BAR);
+    const StringObjectException reference_error = reference.validate();
+    INFO("validate: " << reference_error.string);
+    REQUIRE(reference_error.string.empty());
+    const std::string reference_gcode = Test::gcode(reference);
+    const double      reference_e     = extruded(reference_gcode);
+    REQUIRE(reference.get_layered_nozzle_group_result() != nullptr);
+    CHECK(reference.get_layered_nozzle_group_result()->get_nozzle_for_filament(0)->volume_type == nvtStandard);
+    CHECK(gap_infill_feedrates(reference_gcode) == std::set<int>{15000});
+    CHECK_THAT(tpu_e / reference_e, Catch::Matchers::WithinRel(std::pow(1.75 / 2.85, 2), 0.01));
 }

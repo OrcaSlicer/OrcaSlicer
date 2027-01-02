@@ -1,0 +1,47 @@
+{
+	"type": "filament",
+	"name": "Generic TPU(2.85mm) @BBL P3C 0.6 nozzle",
+	"inherits": "Generic TPU(2.85mm) @base",
+	"from": "system",
+	"setting_id": "GFSU97_4",
+	"instantiation": "true",
+	"include": [
+		"fdm_filament_template_p3c_tpu285"
+	],
+	"additional_cooling_fan_speed": [
+		"80"
+	],
+	"filament_deretraction_speed": [
+		"10"
+	],
+	"filament_flow_ratio": [
+		"1.08"
+	],
+	"filament_max_volumetric_speed": [
+		"10"
+	],
+	"filament_retraction_length": [
+		"1"
+	],
+	"filament_retraction_speed": [
+		"10"
+	],
+	"filament_z_hop_types": [
+		"Auto Lift"
+	],
+	"nozzle_temperature": [
+		"230"
+	],
+	"nozzle_temperature_initial_layer": [
+		"230"
+	],
+	"retraction_distances_when_ec": [
+		"10"
+	],
+	"slow_down_min_speed": [
+		"30"
+	],
+	"compatible_printers": [
+		"Bambu Lab P3C 0.6 nozzle"
+	]
+}

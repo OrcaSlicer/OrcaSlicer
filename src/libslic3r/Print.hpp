@@ -1821,9 +1821,13 @@ Polygons compacted_wipe_tower_rings(const CompactedTowerZone &zone, bool any_bod
 // it ends up buried inside the mesh.
 Polygon compacted_wipe_tower_offender_outline(const Polygon &inst_hull, double body_clearance);
 
-// The nozzle flow types among the printer's extruder variants that each used filament (0-based) has no variant for, read
-// from a full config's filament_extruder_variant and filament_self_index. A filament that declares no variants is left
-// out.
+// The nozzle flow types among the printer's extruder variants that each used filament (0-based) can't print on: those it
+// has no variant for, read from a full config's filament_extruder_variant and filament_self_index, and, on a printer
+// whose variants offer a TPU285 hotend, those of the other filament size than its filament_diameter (TPU285 for 1.75 mm
+// filament, every other flow type for 2.85 mm). A filament with neither restriction is left out. The grouping reads the
+// same list through Print::get_filament_unprintable_flow(), so its steps that don't check the filament size themselves,
+// such as FilamentGroup::rebuild_unprintables() and the nozzle state refine in ToolOrdering, also keep a filament off a
+// hotend it can't feed.
 std::map<int, std::set<NozzleVolumeType>> filament_unprintable_flow(const ConfigBase                &full_config,
                                                                     const std::vector<std::string> &extruder_variant_list,
                                                                     const std::vector<unsigned int> &used_filaments);

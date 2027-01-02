@@ -2387,6 +2387,64 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
+    // A TPU285 hotend has a 2.85 mm filament path and no other hotend takes 2.85 mm filament. On a printer that offers
+    // one, a filament with no hotend of its size that the grouping can use would fail grouping, or be grouped onto a
+    // hotend of the other size and extruded for the wrong diameter. The hotends counted are the ones the grouping
+    // would allow the filament in this filament map mode. Nozzle Manual is left out: its map puts each filament on a
+    // hotend of the rack, and the filament map dialog checks that map against the rack and refuses or moves a filament
+    // on a hotend of the other size. Refusing the map here would disable Slice, which is what opens that dialog.
+    bool offers_tpu285 = false;
+    for (int extruder = 0; extruder < int(nozzles) && !offers_tpu285; ++extruder)
+        offers_tpu285 = get_extruder_supported_nozzle_volume_types(m_full_print_config, extruder).count(nvtTPU285) != 0;
+    if (offers_tpu285 && m_config.filament_map_mode.value != fmmNozzleManual) {
+        const std::vector<unsigned int> used                = used_filaments();
+        const FilamentMapMode           map_mode            = m_config.filament_map_mode.value;
+        const bool                      multi_diameter_mode = multi_nozzle_diameter_mode_enabled(m_full_print_config);
+        std::vector<MultiNozzleUtils::NozzleInfo> usable = MultiNozzleUtils::build_nozzle_list(*this->topology());
+        if (!multi_diameter_mode)
+            MultiNozzleUtils::leave_out_other_sizes(usable, m_config.nozzle_diameter.values);
+        const std::vector<std::string> selected_diameters =
+            multi_diameter_mode ? MultiNozzleUtils::nozzle_diameter_keys_for_filaments(m_config.filament_diameter_map.values) :
+                                  std::vector<std::string>();
+        const std::vector<int> volume_pins =
+            MultiNozzleUtils::grouping_filament_volume_map(map_mode, m_config.filament_volume_map.values, m_config.filament_colour.size());
+        for (unsigned int filament : used) {
+            const float diameter   = float(m_config.filament_diameter.get_at(filament));
+            bool        any_usable = false;
+            bool        fits       = false;
+            for (const MultiNozzleUtils::NozzleInfo &nozzle : usable) {
+                if (!nozzle.installed || (filament < selected_diameters.size() &&
+                                          !FilamentGroupUtils::nozzle_diameter_matches_selection(selected_diameters[filament], nozzle.diameter)))
+                    continue;
+                any_usable = true;
+                fits       = fits || FilamentGroupUtils::filament_diameter_matches_nozzle_volume(diameter, nozzle.volume_type);
+            }
+            // With no hotend the grouping can use at all, the filament size isn't what stops the print.
+            if (!any_usable)
+                continue;
+            if (!fits) {
+                StringObjectException err;
+                // TRN %1% is the filament number as shown in the filament list, starting from 1. TPU285 is the name of a hotend type.
+                err.string  = Slic3r::format(L("Filament %1% has no hotend it can print on, because 2.85 mm filament prints only on a "
+                                               "TPU285 hotend and a TPU285 hotend prints no other filament size."),
+                                             filament + 1);
+                err.opt_key = "filament_diameter";
+                return err;
+            }
+            const NozzleVolumeType pinned = filament < volume_pins.size() ? NozzleVolumeType(volume_pins[filament]) : nvtHybrid;
+            if (pinned != nvtHybrid && !FilamentGroupUtils::filament_diameter_matches_nozzle_volume(diameter, pinned)) {
+                StringObjectException err;
+                // TRN %1% is the filament number as shown in the filament list, starting from 1. %2% is a hotend type, such
+                // as Standard, High Flow or TPU285. %3% is the filament diameter in mm, such as 1.75 or 2.85.
+                err.string  = Slic3r::format(L("The filament map sets filament %1% to a %2% hotend, which can't print %3% mm filament."),
+                                             filament + 1, L(get_nozzle_volume_type_string(pinned).c_str()),
+                                             float_to_string_decimal_point(diameter, 2));
+                err.opt_key = "filament_volume_map";
+                return err;
+            }
+        }
+    }
+
     // IDEX/IQEX: block multi-color in non-primary parallel modes when the active
     // configuration can't physically support it (no within-gantry toolchange path
     // or MMU lane sharing). See imex_multicolor_block_reason() for the full rule.
@@ -5450,7 +5508,24 @@ std::map<int, std::set<NozzleVolumeType>> filament_unprintable_flow(const Config
                                                                     const std::vector<unsigned int> &used_filaments)
 {
     std::map<int, std::set<NozzleVolumeType>> ret;
-    // A filament that declares no extruder variants carries no flow restriction.
+    // A TPU285 hotend has a 2.85 mm filament path and no other hotend takes 2.85 mm filament, whatever flow types the
+    // filament's settings are for: a user copy of a 1.75 mm preset set to 2.85 mm keeps its 1.75 mm variants. A printer
+    // that offers no TPU285 hotend feeds its one filament size to every hotend, so its filaments get no size restriction.
+    std::set<NozzleVolumeType> printer_flows;
+    for (const std::string &variant : extruder_variant_list)
+        if (const NozzleVolumeType volume = convert_to_nvt_type(variant); volume != nvtHybrid)
+            printer_flows.insert(volume);
+    const ConfigOptionFloats *filament_diameters = full_config.option<ConfigOptionFloats>("filament_diameter");
+    if (filament_diameters != nullptr && printer_flows.count(nvtTPU285) != 0)
+        for (unsigned int filament : used_filaments) {
+            if (filament >= filament_diameters->size())
+                continue;
+            for (NozzleVolumeType volume : printer_flows)
+                if (!FilamentGroupUtils::filament_diameter_matches_nozzle_volume(float(filament_diameters->get_at(filament)), volume))
+                    ret[int(filament)].insert(volume);
+        }
+
+    // A filament that declares no extruder variants carries no further flow restriction.
     const ConfigOptionStrings *filament_variant_opt = full_config.option<ConfigOptionStrings>("filament_extruder_variant");
     if (filament_variant_opt == nullptr)
         return ret;

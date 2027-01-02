@@ -61,18 +61,6 @@ namespace Slic3r
     }
 
     // clear the array and heap,save the groups in heap to the array
-    // A 2.85mm filament prints only on the dedicated TPU285 hotend, and that hotend takes nothing
-    // else. Unknown diameters (0) are not restricted. Ported from BambuStudio.
-    static bool filament_diameter_matches_nozzle_volume(const FilamentGroupUtils::FilamentInfo &filament,
-                                                        NozzleVolumeType volume_type)
-    {
-        if (filament.diameter <= 0.f)
-            return true;
-        const bool uses_285_filament = filament.diameter > 2.5f;
-        const bool uses_285_path     = volume_type == NozzleVolumeType::nvtTPU285;
-        return uses_285_filament == uses_285_path;
-    }
-
     static void change_memoryed_heaps_to_arrays(MemoryedGroupHeap& heap,const int total_filament_num,const std::vector<unsigned int>& used_filaments, std::vector<std::vector<int>>& arrs)
     {
         // switch the label idx
@@ -1458,11 +1446,10 @@ namespace Slic3r
 
                 if(std::find(unexpected_extruders.begin(), unexpected_extruders.end(), nozzle_info.extruder_id)!= unexpected_extruders.end() || (expected_volume!=nvtHybrid && expected_volume != nozzle_info.volume_type) ||
                   (used_filaments[fidx] < ctx.model_info.filament_info.size() &&
-                   !filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[used_filaments[fidx]], nozzle_info.volume_type)) ||
+                   !filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[used_filaments[fidx]].diameter, nozzle_info.volume_type)) ||
                   !nozzle_info.installed ||
                   (used_filaments[fidx] < ctx.model_info.selected_nozzle_diameters.size() &&
-                   !ctx.model_info.selected_nozzle_diameters[used_filaments[fidx]].empty() &&
-                   ctx.model_info.selected_nozzle_diameters[used_filaments[fidx]] != nozzle_info.diameter) ||
+                   !nozzle_diameter_matches_selection(ctx.model_info.selected_nozzle_diameters[used_filaments[fidx]], nozzle_info.diameter)) ||
                   (unprintable_volumes.count(nozzle_info.volume_type) != 0))
                     unprintable_nozzles.push_back(nozzle_idx);
             }
@@ -1691,8 +1678,7 @@ namespace Slic3r
         auto diameter_matches = [&ctx](int filament_id, const MultiNozzleUtils::NozzleInfo &nozzle) {
             if (filament_id < 0 || filament_id >= static_cast<int>(ctx.model_info.selected_nozzle_diameters.size()))
                 return true;
-            const std::string &selected = ctx.model_info.selected_nozzle_diameters[filament_id];
-            return selected.empty() || selected == nozzle.diameter;
+            return nozzle_diameter_matches_selection(ctx.model_info.selected_nozzle_diameters[filament_id], nozzle.diameter);
         };
 
         // 3. Whether a nozzle can print a filament at all: the nozzle diameter its preset works at, the filament
@@ -1702,7 +1688,7 @@ namespace Slic3r
             if (!diameter_matches(filament_id, nozzle))
                 return false;
 
-            if (!filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament_id], nozzle.volume_type))
+            if (!filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament_id].diameter, nozzle.volume_type))
                 return false;
 
             if (nozzle.extruder_id >= 0 && nozzle.extruder_id < static_cast<int>(ctx.model_info.unprintable_filaments.size()) &&

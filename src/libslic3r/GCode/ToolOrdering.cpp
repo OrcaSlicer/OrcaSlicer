@@ -1751,11 +1751,8 @@ static FilamentGroupContext build_filament_group_context(
     // it; a mis-sized map (stale project value, CLI runs until the per-filament synthesis lands
     // there) must not displace the hybrid fallback rebuild_nozzle_unprintables relies on, nor be
     // indexed out of bounds.
-    if (mode == FilamentMapMode::fmmManual &&
-        print_config.filament_volume_map.values.size() == filament_nums)
-        context.group_info.filament_volume_map = print_config.filament_volume_map.values;
-    else
-        context.group_info.filament_volume_map = std::vector<int>(filament_nums, (int)(NozzleVolumeType::nvtHybrid));
+    context.group_info.filament_volume_map =
+        MultiNozzleUtils::grouping_filament_volume_map(mode, print_config.filament_volume_map.values, filament_nums);
 
     context.nozzle_info.nozzle_list = MultiNozzleUtils::build_nozzle_list(topology);
 
