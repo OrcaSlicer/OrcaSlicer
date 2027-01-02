@@ -259,10 +259,10 @@ StepMeshDialog::StepMeshDialog(wxWindow* parent, Slic3r::Step& file, double line
     bSizer->Add(angle_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, LEFT_RIGHT_PADING);
 
     // Same check boxes as in the AMF and 3MF import dialogs.
-    m_split_compound_checkbox = add_import_checkbox(this, *bSizer, _L("Split compound and compsolid into multiple objects"),
+    m_split_compound_checkbox = add_import_checkbox(this, *bSizer, _L("Automatically split to parts"),
                                                     wxGetApp().app_config->get_bool("is_split_compound"), wxLEFT | wxRIGHT | wxTOP, LEFT_RIGHT_PADING);
     if (m_import_options != nullptr) {
-        m_split_compound_checkbox->SetToolTip(_L("Loads each body of a multi-body part separately. Needed to keep the bodies' original names."));
+        m_split_compound_checkbox->SetToolTip(_L("Loads each body of a multi-body object as its own part. Needed to keep the bodies' original names."));
         m_split_compound_checkbox->SetValue(m_import_options->split_compound);
         m_load_mode = new RadioGroup(this, {_L("Load as an assembly"), _L("Load as a single object (can be split later)")}, wxVERTICAL);
         m_load_mode->SetSelection(m_import_options->load_as_assembly ? 0 : 1);
@@ -270,7 +270,7 @@ StepMeshDialog::StepMeshDialog(wxWindow* parent, Slic3r::Step& file, double line
         bSizer->Add(m_load_mode, 0, wxLEFT | wxRIGHT | wxTOP, LEFT_RIGHT_PADING);
         m_keep_names_checkbox = add_import_checkbox(this, *bSizer, _L("Keep original names"), m_import_options->keep_names,
                                                     wxLEFT | wxRIGHT | wxTOP, LEFT_RIGHT_PADING);
-        m_keep_names_checkbox->SetToolTip(_L("Use the body names stored in the file, when there are any. Needs Split compound for parts with several bodies."));
+        m_keep_names_checkbox->SetToolTip(_L("Use the body names stored in the file, when there are any. Needs 'Automatically split to parts' for objects with several bodies."));
         m_sort_names_checkbox = add_import_checkbox(this, *bSizer, _L("Sort parts by name"), m_import_options->sort_names,
                                                     wxLEFT | wxRIGHT | wxTOP, LEFT_RIGHT_PADING);
         m_sort_names_checkbox->SetToolTip(_L("Sort the parts inside each imported assembly in the object list. This does not change the order used for slicing. Available when Keep original names is on."));
