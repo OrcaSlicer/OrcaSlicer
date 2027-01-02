@@ -227,18 +227,18 @@ selects again what it was last used with: Std and PLA, from hidden presets step 
 |---|---|---|---|---|
 | 1 | none | process Opt | `Klipper \| Opt \| PLA` | no dialog opened; the reply has no `discarded` and no `modified` |
 | 2 | process | process Opt, `preset_changes: "transfer"` | `Klipper \| Opt[wall_loops 5] \| PLA` | reply `modified` `{process: {name: Opt, keys: [wall_loops]}}`, no `discarded` |
-| 3 | process | process Opt, asks, answered Discard | `Klipper \| Opt \| PLA` | one dialog held the call, titled "Transfer or discard changes", with the buttons Transfer, Discard and Save; the job's reply `discarded` `{process: {name: Std, keys: [wall_loops]}}`, no `modified` |
+| 3 | process | process Opt, asks, answered Discard | `Klipper \| Opt \| PLA` | one dialog held the call, titled "Transfer or discard changes", with the buttons Transfer, Save and Discard; the job's reply `discarded` `{process: {name: Std, keys: [wall_loops]}}`, no `modified` |
 | 4 | process | process Opt, asks, closed (`cancel`) | `Klipper \| Std[wall_loops 5] \| PLA` | the job ends refused, `selection_cancelled`, `Selecting "0.16mm Optimal @MyKlipper" was cancelled.` |
 | 5 | process | process Std, the one the tab edits; asks, closed | `Klipper \| Std[wall_loops 5] \| PLA` | a dialog of the title and buttons of row 3 held it; refused, `selection_cancelled` |
 | 6 | none | process "No Such Process" | `Klipper \| Std \| PLA` | refused, `preset_not_offered`, `The preset selector does not offer "No Such Process".` |
 | 7 | none | process "0.16mm Optimal", Opt's alias | `Klipper \| Std \| PLA` | refused, `preset_not_offered`, `The preset selector does not offer "0.16mm Optimal".`, its details' `similar` starting with Opt: a compatible preset carries the name, under another name in the selector |
 | 8 | none | process "0.20mm Standard @MyMarlin" | `Klipper \| Std \| PLA` | refused, `preset_incompatible`, `"0.20mm Standard @MyMarlin" is not compatible with the selected printer.` |
 | 9 | printer | printer Klipper 0.8, `"transfer"` | `Klipper[printer_notes "MCP pin"] \| Std \| PLA` | refused, `transfer_not_offered`, "The unsaved changes cannot be transferred: a printer's changes stay with it." |
-| 10 | printer | printer Klipper 0.8, asks, answered Discard | `Klipper 0.8 \| Std \| PLA` | the dialog's title as in row 3, its buttons Discard and Save, no Transfer; the job's reply `discarded` `{printer: {name: Klipper, keys: [printer_notes]}}` |
+| 10 | printer | printer Klipper 0.8, asks, answered Discard | `Klipper 0.8 \| Std \| PLA` | the dialog's title as in row 3, its buttons Save and Discard, no Transfer; the job's reply `discarded` `{printer: {name: Klipper, keys: [printer_notes]}}` |
 | 11 | printer | printer Klipper 0.8, asks, closed | `Klipper[printer_notes "MCP pin"] \| Std \| PLA` | refused, `selection_cancelled` |
 | 12 | process | printer Klipper 0.8, `"transfer"` | `Klipper 0.8 \| Std[wall_loops 5] \| PLA` | no dialog opened; reply `modified` `{process: {name: Std, keys: [wall_loops]}}`: the edit moved with the switch |
 | 13 | process | printer Klipper 0.8, `"discard"` | `Klipper 0.8 \| Std \| PLA` | reply `discarded` `{process: {name: Std, keys: [wall_loops]}}`: the Klipper 0.8's process is selected again from its saved values |
-| 14 | process | printer Klipper 0.8, asks, answered Transfer | `Klipper 0.8 \| Std[wall_loops 5] \| PLA` | one dialog held the call, with the buttons Transfer, Discard and Save |
+| 14 | process | printer Klipper 0.8, asks, answered Transfer | `Klipper 0.8 \| Std[wall_loops 5] \| PLA` | one dialog held the call, with the buttons Transfer, Save and Discard |
 | 15 | process | printer Klipper 0.8, asks, closed | `Klipper 0.8 \| Std \| PLA` | the job's reply `selected` Klipper 0.8: closing the prompt does not stop this switch, and the edit is dropped as in row 13 |
 | 16 | none | printer "Generic Klipper Printer", the model's name | `Klipper \| Std \| PLA` | refused, `preset_not_offered` |
 
