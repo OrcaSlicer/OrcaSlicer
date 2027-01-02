@@ -312,9 +312,8 @@ on: `GetColour()` returns the dark palette, new native controls are dark-enabled
   ```
   Cite: bf397a0632 (`GUI_App.cpp`, `GUI_App::on_init_inner`).
 - **Rule:** Do not call `wxTheApp->SetAppearance(...)` in Orca.
-  **Why:** MSW returns `CannotChange` (Orca already called `MSWEnableDarkMode`), GTK2 fails, and macOS pins
-  `NSApp.appearance` while `GUI_App::dark_mode()` keeps reading the system `AppleInterfaceStyle` — the two would
-  disagree.
+  **Why:** MSW returns `CannotChange` because Orca already called `MSWEnableDarkMode`, and GTK2 fails.
+  An explicit choice pins `NSApp.appearance` on macOS, overriding the system appearance for the entire app.
 - **Rule:** Do not show wx's TaskDialog-based or common dialogs where dark mode matters; use `MessageDialog` and
   friends (`MsgDialog.hpp`, see `references/windows-dialogs.md`).
 
@@ -516,10 +515,8 @@ entries are not keys — always call `SetStyle()`.
 | wx's own MSW mode | `MSWEnableDarkMode(DarkMode_Auto)` → follows the **system app mode** | wx internals, `IsDark()`, `GetColour()` |
 
 `GUI_App::dark_mode()` (static, recomputed every call) is the only query GUI code uses:
-- macOS: `wxPlatformInfo::Get().CheckOSVersion(10, 14) && mac_dark_mode()` (10.12/10.13 gave false positives);
-  `mac_dark_mode()` (`Utils/MacDarkMode.mm`) reads the `AppleInterfaceStyle` user default == "Dark" — the **system**
-  preference. The config key is ignored. wx's `IsDark()` (which feeds `update_dark_config()`) reads
-  `[NSApp effectiveAppearance]`; the two normally agree.
+- macOS: `check_dark_mode()` on macOS 10.14 and later.
+  wx's `IsDark()` reads `[NSApp effectiveAppearance]`, so the palette follows the same appearance as native controls.
 - elsewhere: `"1"` → true, `"0"` → false, otherwise `check_dark_mode()` (`GUI_Utils.cpp`:
   `wxSystemSettings::GetAppearance().IsDark()`). On Windows the default makes the fallback effectively unreachable;
   on Linux the key is only empty before `on_init_inner` writes it, so "dark" means "the GTK theme's window colours

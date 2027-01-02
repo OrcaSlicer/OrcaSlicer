@@ -315,7 +315,8 @@ Each bullet names the mechanism and the file that owns it.
 - **Controls:** the native `wxDataViewCtrl` (NSOutlineView) never calls `CreateEditorCtrl`, and the
   current item is always selected (`references/controls-dataview.md`). `wxClientDC` cannot draw
   (`references/painting-custom-widgets.md`).
-- **Colours:** Orca's sRGB `wxColour` patch. Dark mode follows the system only (`mac_dark_mode()`) →
+- **Colours:** Orca's sRGB `wxColour` patch.
+  Dark mode follows the effective AppKit appearance →
   `references/colours-dark-mode.md`.
 - **WebView:** WKWebView. Handlers must be registered before `Create`, and adding the same script
   handler twice raises an uncatchable NSException → `references/webview-gl-aui-media.md`.
