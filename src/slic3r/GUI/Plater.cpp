@@ -7895,6 +7895,8 @@ struct Plater::priv
     void reset(bool apply_presets_change = false, bool reload_presets = true);
     void center_selection();
     void drop_selection();
+    // ORCA: Copy the assembly view selection to the hidden Prepare canvas.
+    void sync_view3D_with_assemble_view();
     void mirror(Axis axis);
     void split_object(bool auto_drop = true);
     // Plater::split_object(obj_idx, prompts, keep_z), whose split loads the objects with `auto_drop` unless the question
@@ -11690,9 +11692,57 @@ void Plater::priv::drop_selection()
     view3D->drop_selected();
 }
 
+// ORCA: In the assembly view, the object list selects in that view's canvas only.
+// Its menu items and shortcuts still read the Prepare canvas selection, so copy the selection there.
+void Plater::priv::sync_view3D_with_assemble_view()
+{
+    if (!is_assemble_view_show())
+        return;
+
+    GLCanvas3D*      canvas             = view3D->get_canvas3d();
+    Selection&       selection          = canvas->get_selection();
+    const Selection& assemble_selection = assemble_view->get_canvas3d()->get_selection();
+
+    // Run the pending reload of the hidden Prepare canvas, unless nothing is selected:
+    // the reload can make the object list drop a row the assembly view does not hold (a modifier, for example).
+    if (!assemble_selection.is_empty() && canvas->is_reload_delayed())
+        canvas->reload_scene(true);
+
+    selection.clear();
+    if (assemble_selection.is_empty() || canvas->is_reload_delayed())
+        return;
+
+    const Selection::EMode    mode = assemble_selection.get_mode();
+    std::vector<unsigned int> volume_idxs;
+    for (unsigned int idx : assemble_selection.get_volume_idxs()) {
+        const GLVolume* v = assemble_selection.get_volume(idx);
+        if (v == nullptr)
+            continue;
+        // The assembly view holds model parts only. Select the whole instance here.
+        const std::vector<unsigned int> idxs = mode == Selection::Instance ?
+            selection.get_volume_idxs_from_instance(v->object_idx(), v->instance_idx()) :
+            selection.get_volume_idxs_from_volume(v->object_idx(), v->instance_idx(), v->volume_idx());
+        volume_idxs.insert(volume_idxs.end(), idxs.begin(), idxs.end());
+    }
+    selection.add_volumes(mode, volume_idxs, false);
+}
+
 void Plater::priv::mirror(Axis axis)
 {
+    // ORCA: From the assembly view, mirroring still runs on the hidden Prepare canvas.
+    // Reload that canvas first: do_mirror() writes all its volume transformations to the model.
+    // Reload the assembly view after: it has its own volumes.
+    const bool in_assemble_view = is_assemble_view_show();
+    if (in_assemble_view) {
+        if (get_selection().is_empty())
+            return;
+        view3D->reload_scene(true);
+    }
+
     view3D->mirror_selection(axis);
+
+    if (in_assemble_view)
+        assemble_view->reload_scene(false);
 }
 
 void Plater::find_new_position(const ModelInstancePtrs &instances)
@@ -15981,6 +16031,9 @@ bool Plater::priv::has_assemble_view() const
 #if ENABLE_ENHANCED_PRINT_VOLUME_FIT
 bool Plater::priv::can_scale_to_print_volume() const
 {
+    // ORCA: Disabled in the assembly view. do_scale() would run on the assembly canvas
+    // and overwrite plate poses with assembly poses.
+    if (is_assemble_view_show()) return false;
     const BuildVolume_Type type = this->bed.build_volume().type();
     const Selection& selection = get_selection();
     // Selection::scale_to_fit_print_volume() does nothing for a selection of parts, so don't offer it
@@ -16138,7 +16191,9 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
 
 bool Plater::priv::can_delete() const
 {
-    return !get_selection().is_empty() && !get_selection().is_wipe_tower();
+    // ORCA: remove_selected() deletes from the shown view, so check that view's selection.
+    const Selection& selection = is_assemble_view_show() ? assemble_view->get_canvas3d()->get_selection() : get_selection();
+    return !selection.is_empty() && !selection.is_wipe_tower();
 }
 
 bool Plater::priv::can_delete_all() const
@@ -16167,6 +16222,8 @@ bool Plater::priv::can_fix_through_cgal() const
 
 bool Plater::priv::can_simplify() const
 {
+    // ORCA: The Simplify tool opens in the Prepare canvas, which is hidden in the assembly view.
+    if (is_assemble_view_show()) return false;
     // is object for simplification selected
     if (get_selected_object_idx() < 0) return false;
     // is already opened?
@@ -22464,6 +22521,10 @@ void Plater::changed_object(ModelObject &object){
     } else
         p->view3D->reload_scene(false);
 
+    // ORCA: The assembly view has its own volumes. Reload them while it is shown.
+    if (p->is_assemble_view_show())
+        p->assemble_view->reload_scene(false);
+
     // update print
     p->schedule_background_process();
         
@@ -22513,6 +22574,10 @@ void Plater::changed_objects(const std::vector<size_t>& object_idxs)
         p->view3D->get_canvas3d()->update_instance_printable_state_for_objects(object_idxs);
     }
 
+    // ORCA: Reload the assembly view too (see changed_object()).
+    if (p->is_assemble_view_show())
+        p->assemble_view->reload_scene(false);
+
     mark_plate_toolbar_image_dirty();
 
     // update print
@@ -22560,6 +22625,7 @@ BackgroundSlicingProcess& Plater::background_process() { return p->background_pr
 void Plater::center_selection()             { p->center_selection(); }
 void Plater::drop_selection()               { p->drop_selection(); }
 void Plater::mirror(Axis axis)              { p->mirror(axis); }
+void Plater::sync_view3D_with_assemble_view() { p->sync_view3D_with_assemble_view(); }
 void Plater::split_object(bool auto_drop)   { p->split_object(auto_drop); }
 Plater::SplitResult Plater::split_object(int obj_idx, Ops::Prompts prompts, std::optional<bool> keep_z) { return p->split_object(obj_idx, true, prompts, keep_z); }
 void Plater::split_volume()                 { p->split_volume(); }

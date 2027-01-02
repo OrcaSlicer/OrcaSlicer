@@ -1730,6 +1730,9 @@ void ObjectList::show_context_menu(const bool evt_context_menu)
     wxMenu* menu {nullptr};
     Plater* plater = wxGetApp().plater();
 
+    // ORCA: Menu items read the Prepare canvas selection. Sync it while the assembly view is shown.
+    plater->sync_view3D_with_assemble_view();
+
     if (multiple_selection())
     {
         if (selected_instances_of_same_object())
@@ -1939,6 +1942,9 @@ void ObjectList::update_shortcut_accelerators()
 
 bool ObjectList::dispatch_shortcut(Shortcut shortcut)
 {
+    // ORCA: Some shortcuts read the Prepare canvas selection too (see show_context_menu()).
+    wxGetApp().plater()->sync_view3D_with_assemble_view();
+
     switch (shortcut) {
     case Shortcut::DeleteSelected:  remove(); break;
     case Shortcut::SelectAll:       select_item_all_children(); break;

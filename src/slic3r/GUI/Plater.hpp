@@ -926,6 +926,8 @@ public:
     void drop_selection();
     void search(bool plater_is_active, Preset::Type  type, wxWindow *tag, TextInput *etag, wxWindow *stag);
     void mirror(Axis axis);
+    // ORCA: Copy the assembly view selection to the hidden Prepare canvas. The object list's menu items read it there.
+    void sync_view3D_with_assemble_view();
     void split_object(bool auto_drop = true);
     // What split_object(obj_idx, ...) did: split the object, found it of one piece, or met the Auto-Drop question it was
     // not to ask.
