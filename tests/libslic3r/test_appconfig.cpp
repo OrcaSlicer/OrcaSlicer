@@ -31,6 +31,17 @@ TEST_CASE("Full collision-volume previews are opt-in and retain the user's prefe
     CHECK(config.get_bool("show_collision_volumes"));
 }
 
+TEST_CASE("Project tabs are opt-in and retain the user's preference", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_defaults();
+    CHECK_FALSE(config.get_bool("project_tabs"));
+
+    config.set_bool("project_tabs", true);
+    config.set_defaults();
+    CHECK(config.get_bool("project_tabs"));
+}
+
 TEST_CASE("A false check-stable-only preference leaves the update channel empty", "[AppConfig]")
 {
     AppConfig config;

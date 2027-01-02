@@ -198,6 +198,9 @@ void AppConfig::set_defaults()
             set_bool("single_instance", false);
 
 #ifdef SUPPORT_REMEMBER_OUTPUT_PATH
+        if (get("project_tabs").empty())
+            set_bool("project_tabs", false);
+
         if (get("remember_output_path").empty())
             set_bool("remember_output_path", true);
 

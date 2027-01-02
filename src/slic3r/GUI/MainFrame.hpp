@@ -92,6 +92,7 @@ class PrinterWebView;
 class FilamentGroupPopup;
 template <class Panel> class LazyPage;
 class Plater;
+class ProjectTabBar;
 #ifdef SLIC3R_CAD
 class DesignPanel;
 #endif
@@ -393,6 +394,8 @@ public:
     void update_filament_tab_ui();
 
     void        update_title();
+    // Refreshes the strip of open projects.
+    void        update_project_tabs();
     void        set_max_recent_count(int max);
 
     void        show_publish_button(bool show);
@@ -547,6 +550,7 @@ public:
 
     // BBS. Replace title bar and menu bar with top bar.
     BBLTopbar*            m_topbar{ nullptr };
+    ProjectTabBar*        m_project_tabs{ nullptr };
     PrintHostQueueDialog* printhost_queue_dlg() { return m_printhost_queue_dlg; }
     Plater*               m_plater { nullptr };
     // Lazy pages, created once and kept for the frame's life; their panels are reached
