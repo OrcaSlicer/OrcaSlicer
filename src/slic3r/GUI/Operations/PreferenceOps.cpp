@@ -472,6 +472,13 @@ std::vector<Preference> build_table()
     t.choice("right_mouse_drag_action", L("Right Mouse Drag"), drag_actions,
              {L("Set the action that dragging the right mouse button should perform.")});
 
+    //// CONTROL > Gizmos
+    t.section(kControl, L("Gizmos"));
+    t.number(SETTING_GIZMO_GRABBER_SIZE, L("Gizmo handle size"), GIZMO_GRABBER_SIZE_MIN, GIZMO_GRABBER_SIZE_MAX,
+             {L("Size of the handles of the Move, Rotate and Scale gizmos in the 3D view, "
+                "in percent of their default size.")})
+        .unit = "%";
+
     //// CONTROL > Infill rotation template
     t.section(kControl, L("Infill rotation template"));
     t.checkbox("decimal_separator_corrector", L("Decimal separator corrector"),
@@ -1024,7 +1031,7 @@ const std::vector<std::string>& canvas_preferences()
         SETTING_OPENGL_SHOW_RENDER_TIMINGS, SETTING_OPENGL_SCENE_CACHE,       SETTING_OPENGL_SKIP_IDENTICAL_FRAMES,
         SETTING_OPENGL_REALISTIC_SHADOWS,   SETTING_OPENGL_REALISTIC_GLOSS,   SETTING_OPENGL_OUTLINE_PERSISTENT,
         SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP,
-        SETTING_OPENGL_REALISTIC_TEXTURED_BED};
+        SETTING_OPENGL_REALISTIC_TEXTURED_BED, SETTING_GIZMO_GRABBER_SIZE};
     return keys;
 }
 
