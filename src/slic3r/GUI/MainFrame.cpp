@@ -444,6 +444,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
 #ifdef __WXGTK__
     m_gdkDecor = 0;
+    // No frame, so no frame size: wx shrinks the window by the size it remembers from other windows, or asks the window
+    // manager for before the first show, and the window would be saved smaller at each exit.
+    m_decorSize = {};
+    m_deferShow = false;
 
     m_edge_bottom = new ResizeEdgePanel(this, ResizeEdgePanel::Bottom);
     m_edge_left   = new ResizeEdgePanel(this, ResizeEdgePanel::Left);
