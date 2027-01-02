@@ -3949,8 +3949,7 @@ bool GUI_App::on_init_inner()
     BOOST_LOG_TRIVIAL(info) << "main frame firstly shown";
 
     watch_system_accent_color([this]() {
-        // A switch between light and dark may have read the new accent already.
-        if (is_closing() || !refresh_system_accent_color())
+        if (is_closing() || is_recreating_gui())
             return;
         for (wxWindow* win : wxTopLevelWindows) {
             wxSysColourChangedEvent event;

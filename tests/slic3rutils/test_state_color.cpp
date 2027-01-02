@@ -50,6 +50,7 @@ TEST_CASE("The default palette keeps the Orca teal", "[StateColor]")
     CHECK(StateColor::darkModeColorFor(wxColour("#26A69A")) == wxColour("#008172"));
     CHECK(StateColor::darkModeColorFor(wxColour("#E5F0EE")) == wxColour("#283232"));
     CHECK(StateColor::lightModeColorFor(wxColour("#00675B")) == wxColour("#009688"));
+    CHECK(StateColor::AccentColor() == wxColour("#009688"));
 }
 
 TEST_CASE("A window keeps the accent when the theme switches back and forth", "[StateColor]")
@@ -57,7 +58,6 @@ TEST_CASE("A window keeps the accent when the theme switches back and forth", "[
     PaletteGuard   guard;
     const wxColour accent("#AA3377");
     StateColor::SetAccentColor(accent);
-    REQUIRE(StateColor::AccentColor() == accent);
 
     const wxColour light = StateColor::darkModeColorFor(wxColour("#009688"));
     CHECK(light == accent);
@@ -79,7 +79,7 @@ TEST_CASE("Desktop accents that white text reads on are used as they are", "[Sta
     for (const char *accent : {"#3584E4", "#2190A4", "#D56199", "#6F8396", "#9141AC"}) { // GNOME's
         CAPTURE(accent);
         StateColor::SetAccentColor(wxColour(accent));
-        CHECK(StateColor::AccentColor() == wxColour(accent));
+        CHECK(StateColor::AccentShadeOf(wxColour("#009688"), false) == wxColour(accent));
     }
 }
 
@@ -116,5 +116,24 @@ TEST_CASE("An open window takes the new accent when the desktop switches accent 
         switch_to(day, false, held);
         CHECK(held == StateColor::AccentShadeOf(wxColour(key), false));
     }
-    CHECK(StateColor::AccentColor() == day);
+
+    // text drawn with the accent stays text, which needs a lighter shade than a fill
+    StateColor::SetDarkMode(false);
+    wxColour text = StateColor::AccentColor();
+    switch_to(night, true, text);
+    CHECK(text == StateColor::AccentColor());
+}
+
+TEST_CASE("The neutral colors of the palette stay neutral after a gray or white accent", "[StateColor]")
+{
+    PaletteGuard guard;
+    for (const char *former : {"#FFFFFF", "#7E7E7E", "#747474", "#545454", "#8C8C8C"}) {
+        CAPTURE(former);
+        StateColor::SetAccentColor(wxColour(former));
+        StateColor::SetAccentColor(wxColour("#3584E4"));
+        for (const char *neutral : {"#EEEEEE", "#F4F4F4", "#DFDFDF", "#F1F1F1", "#D4D4D4", "#808080", "#E5E5E5"}) {
+            CAPTURE(neutral);
+            CHECK(StateColor::darkModeColorFor(wxColour(neutral)) == wxColour(neutral));
+        }
+    }
 }

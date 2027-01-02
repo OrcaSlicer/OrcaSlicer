@@ -21,8 +21,8 @@ void apply_accent_color(const AppConfig& config);
 // one for its dark theme. Returns whether it changed.
 bool refresh_system_accent_color();
 
-// Calls `on_change` on the main thread whenever the desktop reports another accent color. Only desktops with the
-// settings portal (Linux) do.
+// Gives the palette each new accent color the desktop reports, then calls `on_change`, on the main thread. Only desktops
+// with the settings portal (Linux) report one.
 void watch_system_accent_color(std::function<void()> on_change);
 
 } // namespace GUI

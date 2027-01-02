@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_StateColor_hpp_
 #define slic3r_GUI_StateColor_hpp_
 
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -50,6 +51,8 @@ public:
     static wxColour AccentShadeOf(wxColour const &color, bool dark);
     // Whether an accent other than the teal is set
     static bool HasCustomAccent();
+    // Added to the key of a cached icon, which is drawn with the accent; empty for the teal
+    static std::string AccentCacheKey(bool dark);
 
     static std::map<wxColour, wxColour> const & GetDarkMap();
     static wxColour darkModeColorFor(wxColour const &color);

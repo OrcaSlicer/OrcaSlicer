@@ -71,6 +71,8 @@ public:
     // For a view that reloads on a theme change: user scripts cannot be replaced, so one added before the desktop's
     // accent color changed brings the old accent back with each load. Corrects Orca's own (file:) pages after loading.
     static void keep_accent_current(wxWebView* web);
+    // theme_apply_script() for a view that may show a page that is not Orca's, where it does nothing.
+    static std::string own_page_theme_apply_script();
     // Document-start user script that hands a bundled page its translated strings as
     // window.ORCA_UI_STRINGS, keyed by the ids its T() lookups and data-i18n attributes use
     // (resources/web/include/i18n.js). The strings come from _u8L, so they go through the same .po

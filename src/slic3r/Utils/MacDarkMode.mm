@@ -38,6 +38,7 @@ bool mac_dark_mode()
 wxColour mac_accent_color()
 {
     if (@available(macOS 10.14, *)) {
+        wxOSXEffectiveAppearanceSetter appearance; // the accent is read for the app's light or dark appearance
         NSColor *color = [[NSColor controlAccentColor] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
         if (color)
             return wxColour((unsigned char) lround([color redComponent] * 255.), (unsigned char) lround([color greenComponent] * 255.),

@@ -40,23 +40,10 @@ wxColour system_accent_color()
 
 #else
 
-wxColour system_accent_color()
+// The color in the portal's answer, which is released; an invalid color if it names none
+static wxColour take_accent_color(GVariant* value)
 {
-    GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-    if (bus == nullptr)
-        return wxColour();
-    // Startup waits for the answer, so a portal that hangs only gets a moment.
-    constexpr int timeout_ms = 500;
-    GVariant* reply = g_dbus_connection_call_sync(bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.Settings", "Read", g_variant_new("(ss)", "org.freedesktop.appearance", "accent-color"),
-        G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, timeout_ms, nullptr, nullptr);
-    g_object_unref(bus);
-    if (reply == nullptr)
-        return wxColour();
-
-    GVariant* value = g_variant_get_child_value(reply, 0);
-    g_variant_unref(reply);
-    while (g_variant_is_of_type(value, G_VARIANT_TYPE_VARIANT)) { // Read wraps the value in a second variant
+    while (g_variant_is_of_type(value, G_VARIANT_TYPE_VARIANT)) { // Read wraps the value in two, the signal in one
         GVariant* inner = g_variant_get_variant(value);
         g_variant_unref(value);
         value = inner;
@@ -74,23 +61,47 @@ wxColour system_accent_color()
     return color;
 }
 
+wxColour system_accent_color()
+{
+    GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (bus == nullptr)
+        return wxColour();
+    // Startup waits for the answer, so a portal that hangs only gets a moment.
+    constexpr int timeout_ms = 500;
+    GVariant* reply = g_dbus_connection_call_sync(bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.Settings", "Read", g_variant_new("(ss)", "org.freedesktop.appearance", "accent-color"),
+        G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, timeout_ms, nullptr, nullptr);
+    g_object_unref(bus);
+    if (reply == nullptr)
+        return wxColour();
+
+    GVariant* value = g_variant_get_child_value(reply, 0);
+    g_variant_unref(reply);
+    return take_accent_color(value);
+}
+
 #endif
 
 namespace {
 bool     s_follow_system = false; // set at startup: the preference takes effect at the next one
 wxColour s_system_accent;
+
+bool set_system_accent_color(const wxColour& accent)
+{
+    if (accent == s_system_accent)
+        return false;
+    s_system_accent = accent;
+    StateColor::SetAccentColor(accent);
+    return true;
 }
+} // namespace
 
 bool refresh_system_accent_color()
 {
     if (!s_follow_system)
         return false;
     const wxColour accent = system_accent_color();
-    if (!accent.IsOk() || accent == s_system_accent)
-        return false;
-    s_system_accent = accent;
-    StateColor::SetAccentColor(accent);
-    return true;
+    return accent.IsOk() && set_system_accent_color(accent); // a failed read keeps the accent
 }
 
 void watch_system_accent_color(std::function<void()> on_change)
@@ -105,13 +116,16 @@ void watch_system_accent_color(std::function<void()> on_change)
         const char* key = nullptr;
         if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(ssv)")))
             return;
-        g_variant_get(parameters, "(&s&sv)", nullptr, &key, nullptr);
-        if (g_strcmp0(key, "accent-color") == 0)
+        g_variant_get_child(parameters, 1, "&s", &key);
+        if (g_strcmp0(key, "accent-color") == 0 && set_system_accent_color(take_accent_color(g_variant_get_child_value(parameters, 2))))
             (*static_cast<std::function<void()>*>(data))();
     };
+    auto* callback = new std::function<void()>(std::move(on_change));
     g_dbus_connection_signal_subscribe(bus, "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Settings", "SettingChanged",
         "/org/freedesktop/portal/desktop", "org.freedesktop.appearance", G_DBUS_SIGNAL_FLAGS_NONE, changed,
-        new std::function<void()>(std::move(on_change)), [](void* data) { delete static_cast<std::function<void()>*>(data); });
+        callback, [](void* data) { delete static_cast<std::function<void()>*>(data); });
+    if (refresh_system_accent_color()) // changed since startup read it
+        (*callback)();
 #else
     (void) on_change;
 #endif

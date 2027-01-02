@@ -638,9 +638,13 @@ void update_dark_ui(wxWindow* window)
 void update_dark_config()
 {
     wxSystemAppearance app = wxSystemSettings::GetAppearance();
-    GUI::wxGetApp().app_config->set("dark_color_mode", app.IsDark() ? "1" : "0");
+    const std::string dark_mode = app.IsDark() ? "1" : "0";
+    // Every top level window gets here on a theme switch; the first one reads the accent.
+    const bool        switched  = wxGetApp().app_config->get("dark_color_mode") != dark_mode;
+    GUI::wxGetApp().app_config->set("dark_color_mode", dark_mode);
     wxGetApp().Update_dark_mode_flag();
-    refresh_system_accent_color();
+    if (switched)
+        refresh_system_accent_color();
 }
 
 

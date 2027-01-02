@@ -335,7 +335,7 @@ wxBitmap* BitmapCache::load_svg(const std::string &bitmap_name, unsigned target_
                                          + (dark_mode ? "-dm" : "")
                                          + (grayscale ? "-gs" : "")
                                          + new_color
-                                         + (StateColor::HasCustomAccent() ? "-ac" + StateColor::AccentColor(dark_mode).GetAsString(wxC2S_HTML_SYNTAX).ToStdString() : "");
+                                         + StateColor::AccentCacheKey(dark_mode);
 
     auto it = m_map.find(bitmap_key);
     if (it != m_map.end())

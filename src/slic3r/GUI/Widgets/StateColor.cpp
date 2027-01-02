@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <wx/colour.h>
 #include <map>
+#include <string>
 #include <tuple>
 #include <vector>
 #include <wx/string.h>
@@ -268,9 +269,14 @@ static double contrast(wxColour const &light, wxColour const &dark)
 void StateColor::SetAccentColor(wxColour const &accent)
 {
     std::vector<AccentShade> &shades = accent_shades();
+    // A shade of a gray accent can equal a neutral color of the palette, which keeps its meaning.
+    auto in_palette = [](wxColour const &color) {
+        return std::any_of(gDarkColors.begin(), gDarkColors.end(), [&color](auto &pair) { return color == pair.first || color == pair.second; });
+    };
     for (const AccentShade &shade : shades)
         for (const wxColour &color : {shade.light, shade.dark})
-            former_accent_shades().emplace(color, shade.key);
+            if (!HasCustomAccent() || !in_palette(color))
+                former_accent_shades().emplace(color, shade.key);
 
     shades = default_accent_shades();
     const wxColour teal = shades.front().key, white("#FFFFFF"), dark_background("#2D2D31");
@@ -317,7 +323,10 @@ wxColour StateColor::AccentColor() { return AccentColor(gDarkMode); }
 
 wxColour StateColor::AccentColor(bool dark)
 {
-    return dark && HasCustomAccent() ? accent_shades()[link_shade].dark : accent_shades().front().light;
+    if (!HasCustomAccent())
+        return accent_shades().front().key;
+    const AccentShade &link = accent_shades()[link_shade];
+    return dark ? link.dark : link.light;
 }
 
 wxColour StateColor::AccentHoverColor(bool dark)
@@ -339,6 +348,11 @@ bool StateColor::HasCustomAccent()
 {
     const AccentShade &accent = accent_shades().front();
     return accent.light != accent.key;
+}
+
+std::string StateColor::AccentCacheKey(bool dark)
+{
+    return HasCustomAccent() ? "-ac" + AccentColor(dark).GetAsString(wxC2S_HTML_SYNTAX).ToStdString() : std::string();
 }
 
 inline wxColour darkModeColorFor2(wxColour const &color)
@@ -367,11 +381,14 @@ std::map<wxColour, wxColour> revert(std::map<wxColour, wxColour> const & map)
 wxColour StateColor::lightModeColorFor(wxColour const &color)
 {
     for (const AccentShade &shade : accent_shades())
-        if (color == shade.key || color == shade.key_dark || color == shade.dark)
+        if (color == shade.key || color == shade.key_dark)
             return shade.light;
     static std::map<wxColour, wxColour> gLightColors = revert(gDarkColors);
     auto iter = gLightColors.find(color);
     if (iter != gLightColors.end()) return iter->second;
+    for (const AccentShade &shade : accent_shades())
+        if (color == shade.dark)
+            return shade.light;
     auto former = former_accent_shades().find(color);
     return former == former_accent_shades().end() ? color : AccentShadeOf(former->second, false);
 }

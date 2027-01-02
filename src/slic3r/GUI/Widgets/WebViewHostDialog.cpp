@@ -117,12 +117,14 @@ if(document.documentElement)
 
 std::string WebViewHostDialog::theme_apply_script() { return host_theme_apply_js(); }
 
+std::string WebViewHostDialog::own_page_theme_apply_script() { return "if(location.protocol==='file:'){" + host_theme_apply_js() + "}"; }
+
 void WebViewHostDialog::keep_accent_current(wxWebView* web)
 {
     web->Bind(wxEVT_WEBVIEW_LOADED, [web, added = custom_accent_vars_css()](wxWebViewEvent& event) {
         event.Skip();
         if (custom_accent_vars_css() != added)
-            WebView::RunScript(web, wxString::FromUTF8("if(location.protocol==='file:'){" + theme_apply_script() + "}"));
+            WebView::RunScript(web, wxString::FromUTF8(own_page_theme_apply_script()));
     });
 }
 
