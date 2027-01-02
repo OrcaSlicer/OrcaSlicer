@@ -18,7 +18,14 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <stdexcept>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/TriangleMesh.hpp>
@@ -48,6 +55,7 @@
 #include <nlohmann/json.hpp>
 #include <slic3r/GUI/Mcp/McpTools.hpp>
 #include <slic3r/plugin/PluginOperations.hpp>
+#include <slic3r/plugin/host/PluginHostLayout.hpp>
 
 #include <regex>
 #include <set>
@@ -56,6 +64,9 @@
 
 #include <wx/string.h>
 #include <wx/uri.h>
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/Geometry.hpp"
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Preset.hpp"
@@ -769,4 +780,492 @@ TEST_CASE("every public member of the orca package has documentation and named p
     CHECK(undocumented == std::vector<std::string>{});
     CHECK(unnamed == std::vector<std::string>{});
     CHECK(constructors == std::vector<std::string>{});
+}
+
+namespace {
+
+namespace layout = Slic3r::layout;
+
+// One 10 x 20 x 30 mm object with two instances, at x = 0 and x = 50.
+struct LayoutModel
+{
+    Slic3r::Model        model;
+    Slic3r::ModelObject* object = nullptr;
+
+    LayoutModel()
+    {
+        object = model.add_object();
+        object->add_volume(Slic3r::make_cube(10.0, 20.0, 30.0));
+        object->add_instance()->set_offset(Slic3r::Vec3d(0.0, 0.0, 0.0));
+        object->add_instance()->set_offset(Slic3r::Vec3d(50.0, 0.0, 0.0));
+    }
+
+    uint64_t               object_id() const { return object->id().id; }
+    uint64_t               instance_id(std::size_t i) const { return object->instances[i]->id().id; }
+    Slic3r::ModelInstance& instance(std::size_t i) const { return *object->instances[i]; }
+
+    // Every instance's transform and printable flag, to tell an untouched model.
+    std::vector<std::pair<Slic3r::Transform3d, bool>> state() const
+    {
+        std::vector<std::pair<Slic3r::Transform3d, bool>> out;
+        for (const Slic3r::ModelInstance* instance : object->instances)
+            out.emplace_back(instance->get_matrix(), instance->printable);
+        return out;
+    }
+
+    layout::LayoutApplied apply(const layout::LayoutOps& ops, const layout::PlateLocks& locks = {})
+    {
+        return layout::apply_layout(model, layout::plan_layout(model, ops, locks));
+    }
+};
+
+bool same_state(const std::vector<std::pair<Slic3r::Transform3d, bool>>& a, const std::vector<std::pair<Slic3r::Transform3d, bool>>& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (!a[i].first.matrix().isApprox(b[i].first.matrix(), 1e-12) || a[i].second != b[i].second)
+            return false;
+    return true;
+}
+
+layout::TransformSpec offset_spec(const Slic3r::Vec3d& offset, bool drop = false)
+{
+    layout::TransformSpec spec;
+    spec.offset      = offset;
+    spec.drop_to_bed = drop;
+    return spec;
+}
+
+std::array<double, 16> row_major(const Slic3r::Transform3d& transform)
+{
+    std::array<double, 16> rows{};
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            rows[std::size_t(r * 4 + c)] = transform.matrix()(r, c);
+    return rows;
+}
+
+// The name of the exception `code` raises, run with `scope` as its globals; empty when it raises none.
+std::string raised(const char* code, py::dict scope)
+{
+    try {
+        py::exec(code, scope);
+        return {};
+    } catch (const py::error_already_set& error) {
+        return py::str(error.type().attr("__name__")).cast<std::string>();
+    }
+}
+
+} // namespace
+
+TEST_CASE("Plugin host API exposes the plate layout edit and guards it before Orca app initialization", "[PluginHost][Python]")
+{
+    ensure_python_initialized();
+    py::gil_scoped_acquire gil;
+    py::object host = import_orca_module().attr("host");
+
+    py::object plater = host.attr("Plater");
+    for (const char* name : {"project_revision", "plates", "begin_layout_edit"}) {
+        CAPTURE(name);
+        CHECK(has_attr(plater, name));
+    }
+    REQUIRE(has_attr(host, "LayoutTransaction"));
+    REQUIRE(has_attr(host, "LayoutEditResult"));
+    for (const char* name : {"set_instance_transform", "set_instance_printable", "add_instance", "commit", "label",
+                             "expected_revision", "committed"}) {
+        CAPTURE(name);
+        CHECK(has_attr(host.attr("LayoutTransaction"), name));
+    }
+    for (const char* name : {"moved_instances", "added_instances", "updated_printable", "project_revision"}) {
+        CAPTURE(name);
+        CHECK(has_attr(host.attr("LayoutEditResult"), name));
+    }
+
+    // Without an app every entry point fails cleanly, and staging is all a transaction can do.
+    const auto not_initialized = [](const std::function<void()>& call) {
+        try {
+            call();
+            FAIL("unexpectedly succeeded without a wx application");
+        } catch (const std::runtime_error& error) {
+            CHECK(std::string(error.what()).find("OrcaSlicer application is not initialized") != std::string::npos);
+        }
+    };
+    {
+        py::gil_scoped_release nogil;
+        not_initialized([] { layout::live_project_revision(); });
+        not_initialized([] { layout::live_plates(); });
+        not_initialized([] { layout::begin_layout_edit("x", std::nullopt); });
+        not_initialized([] { layout::LayoutTransaction().commit(); });
+    }
+
+    layout::LayoutTransaction staged;
+    py::dict                  scope;
+    scope["tx"] = py::cast(&staged, py::return_value_policy::reference);
+    CHECK(raised("tx.commit()", scope) == "RuntimeError");
+    CHECK_FALSE(staged.committed);
+}
+
+TEST_CASE("A layout transaction stages from Python, with or without numpy", "[PluginHost][Python]")
+{
+    ensure_python_initialized();
+    py::gil_scoped_acquire    gil;
+    py::object                host = import_orca_module().attr("host");
+    layout::LayoutTransaction tx;
+    py::dict                  scope;
+    scope["tx"] = py::cast(&tx, py::return_value_policy::reference);
+
+    // A list of rows needs no numpy; a tuple of tuples neither.
+    CHECK(raised("tx.set_instance_transform(1, 2, matrix=[[1, 0.5, 0, 10], [0, 1, 0, 20], [0, 0, 1, 0], [0, 0, 0, 1]])", scope).empty());
+    CHECK(raised("tx.set_instance_transform(1, 3, matrix=((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), drop_to_bed=True)", scope).empty());
+    CHECK(raised("tx.set_instance_transform(1, 4, offset=(1, 2, 3), rotation=[0, 0, 1.5], scaling_factor=(2, 2, 2), mirror=(-1, 1, 1))", scope).empty());
+    CHECK(raised("tx.set_instance_printable(1, 2, False)", scope).empty());
+    CHECK(raised("tx.add_instance(1)", scope).empty());
+    CHECK(raised("tx.add_instance(1, source_instance_id=3, offset=(5, 6, 0), printable=True, drop_to_bed=True)", scope).empty());
+    REQUIRE(tx.ops.moves.size() == 3);
+    CHECK(tx.ops.moves[0].object_id == 1);
+    CHECK(tx.ops.moves[0].instance_id == 2);
+    REQUIRE(tx.ops.moves[0].transform.matrix);
+    CHECK(tx.ops.moves[0].transform.matrix->matrix()(0, 1) == 0.5);
+    CHECK(tx.ops.moves[0].transform.matrix->matrix()(1, 3) == 20.0);
+    CHECK(tx.ops.moves[1].transform.drop_to_bed);
+    CHECK_FALSE(tx.ops.moves[2].transform.matrix);
+    CHECK(*tx.ops.moves[2].transform.offset == Slic3r::Vec3d(1, 2, 3));
+    CHECK(*tx.ops.moves[2].transform.mirror == Slic3r::Vec3d(-1, 1, 1));
+    REQUIRE(tx.ops.printables.size() == 1);
+    CHECK_FALSE(tx.ops.printables[0].printable);
+    REQUIRE(tx.ops.adds.size() == 2);
+    CHECK(tx.ops.adds[0].source_instance_id == 0);
+    CHECK_FALSE(tx.ops.adds[0].transform.has_transform());
+    CHECK_FALSE(tx.ops.adds[0].printable);
+    CHECK(tx.ops.adds[1].source_instance_id == 3);
+    CHECK(*tx.ops.adds[1].printable);
+    CHECK(tx.ops.adds[1].transform.drop_to_bed);
+
+    // Every refusal is raised while staging, and stages nothing.
+    for (const char* code : {
+             "tx.set_instance_transform(1, 2, offset=(0, 0, 0))",                      // a second transform
+             "tx.set_instance_printable(1, 2, True)",                                  // a second printable flag
+             "tx.set_instance_transform(0, 9, offset=(0, 0, 0))",                      // not an id
+             "tx.set_instance_transform(9, -1, offset=(0, 0, 0))",
+             "tx.set_instance_printable(-3, 9, True)",
+             "tx.add_instance(0)",
+             "tx.add_instance(9, source_instance_id=-1)",
+             "tx.set_instance_transform(9, 9)",                                        // nothing to set
+             "tx.set_instance_transform(9, 9, matrix=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]], offset=(1, 0, 0))",
+             "tx.set_instance_transform(9, 9, offset=(float('nan'), 0, 0))",
+             "tx.set_instance_transform(9, 9, rotation=(0, float('inf'), 0))",
+             "tx.set_instance_transform(9, 9, matrix=[[1,0,0,0],[0,1,0,0],[0,0,0,0],[0,0,0,1]])",   // singular
+             "tx.set_instance_transform(9, 9, matrix=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,1,1]])",   // not affine
+             "tx.set_instance_transform(9, 9, matrix=[[1,0,0,0],[0,1,0,0],[0,0,1,0]])",             // 3 rows
+             "tx.set_instance_transform(9, 9, matrix=[[1,0,0],[0,1,0],[0,0,1],[0,0,0]])",           // 3 columns
+             "tx.set_instance_transform(9, 9, offset=(1, 2))",
+             "tx.set_instance_transform(9, 9, scaling_factor=(1, 0, 1))",
+             "tx.set_instance_transform(9, 9, scaling_factor=(1, -2, 1))",
+             "tx.set_instance_transform(9, 9, mirror=(1, 0.5, 1))",
+             "tx.add_instance(9, scaling_factor=(0, 1, 1))",
+         }) {
+        CAPTURE(code);
+        CHECK(raised(code, scope) == "ValueError");
+    }
+    CHECK(raised("tx.set_instance_transform(9, 9, offset='abc')", scope) == "TypeError");
+    CHECK(raised("tx.set_instance_transform(9, 9, offset=('1', 0, 0))", scope) == "TypeError");
+    CHECK(raised("tx.set_instance_transform(9, 9, matrix=5)", scope) == "TypeError");
+    CHECK(tx.ops.moves.size() == 3);
+    CHECK(tx.ops.printables.size() == 1);
+    CHECK(tx.ops.adds.size() == 2);
+
+    // A numpy array, when numpy is there.
+    if (raised("import numpy", scope).empty()) {
+        CHECK(raised("tx.set_instance_transform(1, 5, matrix=numpy.eye(4), mirror=None)", scope).empty());
+        CHECK(raised("tx.set_instance_transform(1, 6, offset=numpy.array([1.0, 2.0, 3.0]))", scope).empty());
+        CHECK(raised("tx.set_instance_transform(1, 7, matrix=numpy.eye(3))", scope) == "ValueError");
+        REQUIRE(tx.ops.moves.size() == 5);
+        CHECK(tx.ops.moves[3].transform.matrix->matrix().isIdentity());
+        CHECK(*tx.ops.moves[4].transform.offset == Slic3r::Vec3d(1, 2, 3));
+    }
+
+    // A committed transaction takes nothing more.
+    tx.committed = true;
+    for (const char* code : {"tx.set_instance_transform(1, 8, offset=(0, 0, 0))", "tx.set_instance_transform(1, 8, offset=(1, 2))",
+                             "tx.set_instance_printable(1, 8, True)", "tx.add_instance(1)", "tx.commit()"}) {
+        CAPTURE(code);
+        CHECK(raised(code, scope) == "RuntimeError");
+    }
+}
+
+TEST_CASE("A layout plan moves instances by matrix or by components", "[PluginHost]")
+{
+    using Catch::Matchers::WithinAbs;
+
+    SECTION("a matrix is kept as given, skew included")
+    {
+        LayoutModel             m;
+        Slic3r::Transform3d     skewed = Slic3r::Transform3d::Identity();
+        skewed.matrix().row(0) << 1.0, 0.5, 0.0, 10.0;
+        skewed.matrix().row(1) << 0.0, 1.0, 0.0, 20.0;
+        skewed.matrix().row(2) << 0.0, 0.0, 2.0, 0.0;
+        layout::LayoutOps ops;
+        ops.moves.push_back({m.object_id(), m.instance_id(1),
+                             layout::make_transform_spec(row_major(skewed), {}, {}, {}, {}, false, true)});
+        const layout::LayoutApplied applied = m.apply(ops);
+        CHECK(m.instance(1).get_matrix().matrix().isApprox(skewed.matrix(), 1e-12));
+        CHECK(m.instance(1).get_transformation().has_skew());
+        CHECK(m.instance(0).get_offset() == Slic3r::Vec3d(0, 0, 0));
+        REQUIRE(applied.moved.size() == 1);
+        CHECK(applied.moved[0] == std::make_pair(m.object_id(), m.instance_id(1)));
+        CHECK(applied.placed == std::vector<std::pair<int, int>>{{0, 1}});
+        CHECK(applied.objects == std::vector<int>{0});
+    }
+
+    SECTION("a rotation matrix turns the instance")
+    {
+        LayoutModel         m;
+        Slic3r::Transform3d turned = Slic3r::Geometry::rotation_transform(Slic3r::Vec3d(0.0, 0.0, PI / 2));
+        turned.translation()       = Slic3r::Vec3d(30.0, 40.0, 0.0);
+        layout::LayoutOps ops;
+        ops.moves.push_back({m.object_id(), m.instance_id(0), layout::make_transform_spec(row_major(turned), {}, {}, {}, {}, false, true)});
+        m.apply(ops);
+        CHECK_THAT(m.instance(0).get_rotation().z(), WithinAbs(PI / 2, 1e-9));
+        CHECK(m.instance(0).get_offset().isApprox(Slic3r::Vec3d(30.0, 40.0, 0.0)));
+    }
+
+    SECTION("components replace only themselves")
+    {
+        LayoutModel m;
+        m.instance(1).set_rotation(Slic3r::Vec3d(0.0, 0.0, 0.25));
+        layout::LayoutOps ops;
+        ops.moves.push_back({m.object_id(), m.instance_id(1), offset_spec(Slic3r::Vec3d(70.0, 5.0, 0.0))});
+        m.apply(ops);
+        CHECK(m.instance(1).get_offset().isApprox(Slic3r::Vec3d(70.0, 5.0, 0.0)));
+        CHECK_THAT(m.instance(1).get_rotation().z(), WithinAbs(0.25, 1e-9));
+
+        layout::LayoutOps turn;
+        turn.moves.push_back({m.object_id(), m.instance_id(1),
+                              layout::make_transform_spec({}, {}, Slic3r::Vec3d(0.0, 0.0, 1.0), {}, {}, false, true)});
+        m.apply(turn);
+        CHECK_THAT(m.instance(1).get_rotation().z(), WithinAbs(1.0, 1e-9));
+        CHECK(m.instance(1).get_offset().isApprox(Slic3r::Vec3d(70.0, 5.0, 0.0)));
+
+        layout::LayoutOps mirror;
+        mirror.moves.push_back({m.object_id(), m.instance_id(1),
+                                layout::make_transform_spec({}, {}, {}, {}, Slic3r::Vec3d(-1.0, 1.0, 1.0), false, true)});
+        m.apply(mirror);
+        CHECK(m.instance(1).get_mirror().isApprox(Slic3r::Vec3d(-1.0, 1.0, 1.0)));
+
+        // Setting the scale keeps the mirror.
+        layout::LayoutOps scale;
+        scale.moves.push_back({m.object_id(), m.instance_id(1),
+                               layout::make_transform_spec({}, {}, {}, Slic3r::Vec3d(2.0, 3.0, 4.0), {}, false, true)});
+        m.apply(scale);
+        CHECK(m.instance(1).get_scaling_factor().isApprox(Slic3r::Vec3d(2.0, 3.0, 4.0)));
+        CHECK(m.instance(1).get_mirror().isApprox(Slic3r::Vec3d(-1.0, 1.0, 1.0)));
+        CHECK_THAT(m.instance(1).get_rotation().z(), WithinAbs(1.0, 1e-9));
+        CHECK(m.instance(1).get_offset().isApprox(Slic3r::Vec3d(70.0, 5.0, 0.0)));
+    }
+
+    SECTION("drop_to_bed rests the instance on the bed, and only when asked")
+    {
+        LayoutModel       m;
+        layout::LayoutOps ops;
+        ops.moves.push_back({m.object_id(), m.instance_id(0), offset_spec(Slic3r::Vec3d(0.0, 0.0, 5.0), true)});
+        ops.moves.push_back({m.object_id(), m.instance_id(1), offset_spec(Slic3r::Vec3d(50.0, 0.0, 5.0), false)});
+        m.apply(ops);
+        CHECK_THAT(m.object->instance_bounding_box(0).min.z(), WithinAbs(0.0, 1e-9));
+        CHECK_THAT(m.instance(1).get_offset().z(), WithinAbs(5.0, 1e-9));
+        CHECK_THAT(m.object->instance_bounding_box(1).min.z(), WithinAbs(5.0, 1e-9));
+    }
+}
+
+TEST_CASE("A layout plan adds instances and sets printable flags", "[PluginHost]")
+{
+    using Catch::Matchers::WithinAbs;
+
+    SECTION("a copy gets a new id, the source's properties and its own transform")
+    {
+        LayoutModel m;
+        m.instance(1).printable = false;
+        m.instance(1).set_rotation(Slic3r::Vec3d(0.0, 0.0, 0.5));
+        layout::LayoutOps ops;
+        ops.adds.push_back({m.object_id(), m.instance_id(1), offset_spec(Slic3r::Vec3d(0.0, 100.0, 0.0)), std::nullopt});
+        ops.adds.push_back({m.object_id(), 0, {}, true});
+        const layout::LayoutApplied applied = m.apply(ops);
+        REQUIRE(m.object->instances.size() == 4);
+        REQUIRE(applied.added.size() == 2);
+        CHECK(applied.added[0].object_id == m.object_id());
+        CHECK(applied.added[0].object_index == 0);
+        CHECK(applied.added[0].instance_index == 2);
+        CHECK(applied.added[0].instance_id == m.instance_id(2));
+        CHECK(applied.added[1].instance_index == 3);
+        std::set<uint64_t> ids;
+        for (std::size_t i = 0; i < 4; ++i)
+            ids.insert(m.instance_id(i));
+        CHECK(ids.size() == 4);
+
+        CHECK_FALSE(m.instance(2).printable);
+        CHECK(m.instance(2).get_offset().isApprox(Slic3r::Vec3d(0.0, 100.0, 0.0)));
+        CHECK_THAT(m.instance(2).get_rotation().z(), WithinAbs(0.5, 1e-9));
+        CHECK_THAT(m.object->instance_bounding_box(2).min.y(), WithinAbs(m.object->instance_bounding_box(1).min.y() + 100.0, 1e-9));
+        CHECK(m.instance(3).printable);
+        CHECK(m.instance(3).get_matrix().isApprox(m.instance(0).get_matrix()));
+
+        // The copies are lined up in the assembly view, not left on their source.
+        CHECK(m.instance(2).is_assemble_initialized());
+        CHECK(m.instance(2).get_assemble_offset().x() > m.instance(1).get_assemble_offset().x());
+    }
+
+    SECTION("a source that the same batch moves is copied from where it was")
+    {
+        LayoutModel m;
+        m.instance(1).printable = false;
+        layout::LayoutOps ops;
+        // The copy is staged first and the move second, and the other way around: both copy the instance as it was.
+        ops.adds.push_back({m.object_id(), m.instance_id(1), {}, std::nullopt});
+        ops.moves.push_back({m.object_id(), m.instance_id(1), offset_spec(Slic3r::Vec3d(120.0, 0.0, 0.0))});
+        ops.printables.push_back({m.object_id(), m.instance_id(1), true});
+        ops.adds.push_back({m.object_id(), m.instance_id(1), {}, std::nullopt});
+        m.apply(ops);
+        REQUIRE(m.object->instances.size() == 4);
+        CHECK(m.instance(1).get_offset().isApprox(Slic3r::Vec3d(120.0, 0.0, 0.0)));
+        CHECK(m.instance(1).printable);
+        for (std::size_t copy : {2, 3}) {
+            CAPTURE(copy);
+            CHECK(m.instance(copy).get_offset().isApprox(Slic3r::Vec3d(50.0, 0.0, 0.0)));
+            CHECK_FALSE(m.instance(copy).printable);
+        }
+    }
+
+    SECTION("a copy can be dropped to the bed")
+    {
+        LayoutModel       m;
+        layout::LayoutOps ops;
+        ops.adds.push_back({m.object_id(), 0, offset_spec(Slic3r::Vec3d(0.0, 60.0, 8.0), true), std::nullopt});
+        ops.adds.push_back({m.object_id(), 0, offset_spec(Slic3r::Vec3d(0.0, 90.0, 8.0), false), std::nullopt});
+        m.apply(ops);
+        CHECK_THAT(m.object->instance_bounding_box(2).min.z(), WithinAbs(0.0, 1e-9));
+        CHECK_THAT(m.object->instance_bounding_box(3).min.z(), WithinAbs(8.0, 1e-9));
+    }
+
+    SECTION("printable flags")
+    {
+        LayoutModel       m;
+        layout::LayoutOps ops;
+        ops.printables.push_back({m.object_id(), m.instance_id(0), false});
+        const layout::LayoutApplied applied = m.apply(ops);
+        CHECK_FALSE(m.instance(0).printable);
+        CHECK(m.instance(1).printable);
+        CHECK(applied.printable == std::vector<std::pair<uint64_t, uint64_t>>{{m.object_id(), m.instance_id(0)}});
+        CHECK(applied.placed.empty());
+    }
+}
+
+TEST_CASE("A layout plan refuses before changing anything", "[PluginHost]")
+{
+    LayoutModel       m;
+    const auto        before = m.state();
+    const auto        refuse = [&](const layout::LayoutOps& ops, const layout::PlateLocks& locks, bool invalid_argument) {
+        if (invalid_argument)
+            CHECK_THROWS_AS(layout::plan_layout(m.model, ops, locks), std::invalid_argument);
+        else
+            CHECK_THROWS_AS(layout::plan_layout(m.model, ops, locks), std::runtime_error);
+        CHECK(same_state(m.state(), before));
+        CHECK(m.object->instances.size() == 2);
+    };
+    // Each batch starts with an edit that would apply, so a refusal of a later one shows nothing is applied.
+    const auto batch = [&] {
+        layout::LayoutOps ops;
+        ops.moves.push_back({m.object_id(), m.instance_id(0), offset_spec(Slic3r::Vec3d(5.0, 5.0, 0.0))});
+        ops.printables.push_back({m.object_id(), m.instance_id(0), false});
+        ops.adds.push_back({m.object_id(), 0, {}, std::nullopt});
+        return ops;
+    };
+
+    SECTION("an object or instance that is not there")
+    {
+        const uint64_t missing = std::numeric_limits<uint32_t>::max();
+        layout::LayoutOps ops = batch();
+        ops.moves.push_back({missing, m.instance_id(1), offset_spec(Slic3r::Vec3d::Zero())});
+        refuse(ops, {}, true);
+
+        ops = batch();
+        ops.moves.push_back({m.object_id(), missing, offset_spec(Slic3r::Vec3d::Zero())});
+        refuse(ops, {}, true);
+
+        // An instance id of another object.
+        Slic3r::ModelObject* other = m.model.add_object();
+        other->add_volume(Slic3r::make_cube(1.0, 1.0, 1.0));
+        other->add_instance();
+        ops = batch();
+        ops.printables.push_back({m.object_id(), other->instances[0]->id().id, true});
+        refuse(ops, {}, true);
+
+        ops = batch();
+        ops.adds.push_back({missing, 0, {}, std::nullopt});
+        refuse(ops, {}, true);
+
+        ops = batch();
+        ops.adds.push_back({m.object_id(), missing, {}, std::nullopt});
+        refuse(ops, {}, true);
+    }
+
+    SECTION("an instance on a locked plate, or a placement into one")
+    {
+        layout::PlateLocks locks;
+        // Instance 1 stands on a locked plate, which covers x > 40.
+        locks.instance_locked = [](int object, int instance) { return object == 0 && instance == 1; };
+        locks.box_locked      = [](const Slic3r::BoundingBoxf3& box) { return box.max.x() > 40.0; };
+
+        layout::LayoutOps ops = batch();
+        ops.moves.push_back({m.object_id(), m.instance_id(1), offset_spec(Slic3r::Vec3d(0.0, 50.0, 0.0))});
+        refuse(ops, locks, false);
+
+        ops = batch();
+        ops.moves.push_back({m.object_id(), m.instance_id(0), offset_spec(Slic3r::Vec3d(45.0, 0.0, 0.0))});
+        refuse(ops, locks, false);
+
+        // A copy of an instance on a locked plate lands on it.
+        ops = batch();
+        ops.adds.push_back({m.object_id(), m.instance_id(1), {}, std::nullopt});
+        refuse(ops, locks, false);
+
+        ops = batch();
+        ops.adds.push_back({m.object_id(), 0, offset_spec(Slic3r::Vec3d(100.0, 0.0, 0.0)), std::nullopt});
+        refuse(ops, locks, false);
+
+        // The batch alone stays clear of the locked plate and applies; a printable flag on a locked plate is allowed.
+        ops = batch();
+        ops.printables.push_back({m.object_id(), m.instance_id(1), false});
+        CHECK_NOTHROW(m.apply(ops, locks));
+        CHECK_FALSE(m.instance(1).printable);
+    }
+}
+
+TEST_CASE("A layout transaction refuses conflicting and invalid edits while staging", "[PluginHost]")
+{
+    layout::LayoutTransaction tx;
+    tx.set_instance_transform(1, 2, offset_spec(Slic3r::Vec3d::Zero()));
+    CHECK_THROWS_AS(tx.set_instance_transform(1, 2, offset_spec(Slic3r::Vec3d::Ones())), std::invalid_argument);
+    CHECK_THROWS_AS(tx.set_instance_transform(1, 3, layout::TransformSpec{}), std::invalid_argument);
+    CHECK_THROWS_AS(tx.set_instance_transform(0, 3, offset_spec(Slic3r::Vec3d::Zero())), std::invalid_argument);
+    tx.set_instance_printable(1, 2, false);
+    CHECK_THROWS_AS(tx.set_instance_printable(1, 2, true), std::invalid_argument);
+    CHECK_THROWS_AS(tx.add_instance(-1, 0, {}, std::nullopt), std::invalid_argument);
+    tx.add_instance(1, 0, {}, std::nullopt);
+    tx.add_instance(1, 0, {}, std::nullopt); // several copies of one instance are fine
+    CHECK(tx.ops.moves.size() == 1);
+    CHECK(tx.ops.printables.size() == 1);
+    CHECK(tx.ops.adds.size() == 2);
+
+    CHECK_THROWS_AS(layout::validated_matrix({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2}), std::invalid_argument);
+    CHECK_THROWS_AS(layout::validated_matrix({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1e-13, 0, 0, 0, 0, 1}), std::invalid_argument);
+    CHECK_NOTHROW(layout::validated_matrix({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1e-7, 1}));
+    CHECK(layout::validated_mirror(Slic3r::Vec3d(1.0 + 1e-10, -1.0, 1.0)) == Slic3r::Vec3d(1.0, -1.0, 1.0));
+    CHECK_THROWS_AS(layout::validated_mirror(Slic3r::Vec3d(0.0, 1.0, 1.0)), std::invalid_argument);
+    CHECK_THROWS_AS(layout::validated_scaling_factor(Slic3r::Vec3d(1.0, 1e-10, 1.0)), std::invalid_argument);
+
+    tx.committed = true;
+    CHECK_THROWS_AS(tx.set_instance_transform(1, 4, offset_spec(Slic3r::Vec3d::Zero())), std::runtime_error);
+    CHECK_THROWS_AS(tx.set_instance_printable(1, 4, true), std::runtime_error);
+    CHECK_THROWS_AS(tx.add_instance(1, 0, {}, std::nullopt), std::runtime_error);
+    CHECK_THROWS_AS(tx.commit(), std::runtime_error);
 }

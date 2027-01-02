@@ -1851,6 +1851,9 @@ for attempt in (lambda: orca.host.preset.process.begin_update(),
                 lambda: orca.host.preset.filament.update(1, "filament_flow_ratio", "0.98"),
                 lambda: orca.host.preset.bundles.reload_local("x"),
                 lambda: orca.host.plater().export_3mf_copy("x.3mf"),
+                lambda: orca.host.plater().project_revision(),
+                lambda: orca.host.plater().plates(),
+                lambda: orca.host.plater().begin_layout_edit(),
                 lambda: orca.host.ui.message("hello"),
                 lambda: orca.host.ui.create_window("<p>x</p>"),
                 lambda: orca.host.ui.create_dock_panel("<p>x</p>"),
@@ -1864,7 +1867,7 @@ for attempt in (lambda: orca.host.preset.process.begin_update(),
 result = messages
 )PY");
     REQUIRE(out.status == "finished");
-    REQUIRE(out.result.size() == 11);
+    REQUIRE(out.result.size() == 14);
     for (const json& message : out.result)
         CHECK_THAT(message.get<std::string>(), !ContainsSubstring("is for plugins"));
 }

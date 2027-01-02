@@ -10,6 +10,7 @@ void register_geometry(pybind11::module_& host); // PluginHostGeometry.cpp
 void register_mesh(pybind11::module_& host);     // PluginHostMesh.cpp
 void register_presets(pybind11::module_& host);  // PluginHostPresets.cpp
 void register_model(pybind11::module_& host);    // PluginHostModel.cpp
+void register_layout(pybind11::module_& host);   // PluginHostLayout.cpp
 void register_app(pybind11::module_& host);      // PluginHostApp.cpp
 void register_slicing(pybind11::module_& host);  // PluginHostSlicing.cpp
 void register_plugin(pybind11::module_& host);  // PluginHost.cpp

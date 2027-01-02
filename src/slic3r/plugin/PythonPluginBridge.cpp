@@ -521,7 +521,7 @@ void bind_python_api(pybind11::module_& m)
                       "Detail text: the output path for GCodeExport* events, followed by the error on failure;\n"
                       "the error or \"cancelled\" for SlicingJobComplete; the error for UploadFinished; \"\",\n"
                       "\"cancelled\", \"failed\" or \"exception\" for PrintJobFinished and SendJobFinished; \"moved\",\n"
-                      "\"rotated\", \"scaled\", \"arranged\" or \"auto_oriented\" for ObjectTransformed; the preset\n"
+                      "\"rotated\", \"scaled\", \"arranged\", \"auto_oriented\" or \"layout\" for ObjectTransformed; the preset\n"
                       "type for PresetSelected; \"new\" or \"overwrite\" for PresetSaved; the new status for\n"
                       "PrintStateChanged; \"online\" or \"offline\" for DeviceOnline and DeviceOffline. Error text\n"
                       "is for people, not for parsing.")
