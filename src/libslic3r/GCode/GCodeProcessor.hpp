@@ -1022,12 +1022,17 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             // Orca: extra time (e.g. a filament-change delay) that can't be attributed to a
             // matching block on this pass is buffered here and retried on a later pass, so it
             // is never folded into an unrelated move. On the final pass no later pass remains,
-            // so any still-unmatched remainder is added to the machine total (never to a move
-            // vertex) instead of being dropped, keeping get_time() consistent with the
-            // filament-change statistics. Orca-only EOF hardening; BambuStudio drops it.
+            // so any still-unmatched remainder, except waits after the last move, is added to
+            // the machine total (never to a move vertex) instead of being dropped, keeping
+            // get_time() consistent with the filament-change statistics. Orca-only EOF
+            // hardening; BambuStudio drops it.
             using AdditionalBufferBlock = std::pair<EMoveType, float>;
             using AdditionalBuffer      = std::vector<AdditionalBufferBlock>;
             AdditionalBuffer m_additional_time_buffer;
+            // Buffered wait time with no move queued after it.
+            float m_wait_after_last_move{ 0.0f };
+            // Size of blocks after the last calculate_time call; a larger size means a new move.
+            size_t m_blocks_seen{ 0 };
 
             void reset();
 
