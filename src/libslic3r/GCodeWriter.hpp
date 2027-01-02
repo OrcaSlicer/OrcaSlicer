@@ -125,6 +125,9 @@ public:
     // record a lift request, do realy lift in next travel
     std::string lazy_lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
     std::string unlift();
+    // Record an already emitted clearance move as a lift above the nominal layer.
+    // The next XY travel keeps this clearance until unlift() at its destination.
+    void set_lifted_z(double nominal_z);
     const Vec3d& get_position() const { return m_pos; }
     Vec3d&       get_position() { return m_pos; }
     void        set_position(const Vec3d& in) { m_pos = in; }
@@ -165,6 +168,7 @@ public:
     void set_is_first_layer(bool bval) { m_is_first_layer = bval; }
     GCodeFlavor get_gcode_flavor() const { return config.gcode_flavor; }
     void invalidate_acceleration() { m_last_acceleration = 0; m_last_travel_acceleration = 0; }
+    unsigned int last_acceleration() const { return m_last_acceleration; }
     void invalidate_jerk() { m_last_jerk = 0; }
 
     // Axis remap: permute/negate/reverse axes in G-code output.

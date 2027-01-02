@@ -12,6 +12,7 @@
 namespace Slic3r {
 
 class DynamicPrintConfig;
+class ConfigOptionResolver;
 
 namespace CustomGCode {
 
@@ -114,6 +115,9 @@ extern void check_mode_for_custom_gcode_per_print_z(Info& info);
 // Return pairs of <print_z, 1-based extruder ID> sorted by increasing print_z from custom_gcode_per_print_z.
 // print_z corresponds to the first layer printed with the new extruder. A change inside a layer counts from the layer above.
 std::vector<std::pair<double, unsigned int>> custom_tool_changes(const Info& custom_gcode_per_print_z, size_t num_extruders);
+
+Info effective_custom_gcodes(const Info &custom_gcodes, const ConfigOptionResolver &config);
+bool tool_changes_active(const ConfigOptionResolver &config);
 
 } // namespace CustomGCode
 

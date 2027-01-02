@@ -19,6 +19,7 @@
 #include "libslic3r/Support/SupportParameters.hpp"
 #include "libslic3r/Support/SupportLayer.hpp"
 #include "SupportCommon.hpp"
+#include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <algorithm>
@@ -65,13 +66,25 @@ struct TreeSupportMeshGroupSettings {
         //assert(config.support_material_style == smsTree || config.support_material_style == smsOrganic);
 
         // Calculate maximum external perimeter width over all printing regions, taking into account the default layer height.
+        // Multi nozzle diameter: keep the width per region too, so overhang tips get the clearance of the region they
+        // support instead of the widest nozzle of the object. Only then, as each distinct clearance costs another set
+        // of collision and avoidance areas. Ported from BambuStudio.
+        const bool per_region_xy_distance = print_object.print()->uses_multiple_nozzle_diameters();
         coordf_t external_perimeter_width = 0.;
         for (size_t region_id = 0; region_id < print_object.num_printing_regions(); ++ region_id) {
             const PrintRegion &region = print_object.printing_region(region_id);
-            external_perimeter_width = std::max<coordf_t>(external_perimeter_width, region.flow(print_object, frExternalPerimeter, config.layer_height).width());
+            const coordf_t width = region.flow(print_object, frExternalPerimeter, config.layer_height).width();
+            external_perimeter_width = std::max<coordf_t>(external_perimeter_width, width);
+            if (per_region_xy_distance)
+                this->support_xy_distance_overhang_per_region.emplace_back(
+                    scaled<coord_t>(std::min(config.support_object_xy_distance.value, 0.5 * width)));
         }
 
-        this->layer_height              = scaled<coord_t>(config.layer_height.value);
+        // The tree grows one object layer per step, and multi nozzle diameter slicing cuts the preset's layer
+        // height into layer_grid_subdivision object layers. Every per-layer increment below, the top gap in
+        // layers included, is derived from this, so it has to be the grid step. Without subdivision this is the
+        // preset's layer height. Ported from BambuStudio.
+        this->layer_height              = scaled<coord_t>(slicing_params.layer_height);
         this->resolution                = scaled<coord_t>(print_config.resolution.value);
         // Arache feature
         this->min_feature_size          = scaled<coord_t>(config.min_feature_size.value);
@@ -89,12 +102,47 @@ struct TreeSupportMeshGroupSettings {
         this->support_xy_distance_1st_layer = scaled<coord_t>(config.support_object_first_layer_gap.value);
         // Separation of interfaces, it is likely smaller than support_xy_distance.
         this->support_xy_distance_overhang = std::min(this->support_xy_distance, scaled<coord_t>(0.5 * external_perimeter_width));
+        if (! this->support_xy_distance_overhang_per_region.empty())
+            this->support_xy_distance_overhang = *std::min_element(this->support_xy_distance_overhang_per_region.begin(),
+                                                                   this->support_xy_distance_overhang_per_region.end());
         this->support_top_distance      = scaled<coord_t>(slicing_params.gap_support_object);
+        // Multi nozzle diameter: the gap follows the nozzle printing the overhang, as in the classic tree's
+        // init_top_z_by_nozzle(). One gap serves the whole object here, so take the largest region gap. It also
+        // applies to the fine regions of the object, so it is capped at 0.2 mm instead of the classic tree's
+        // 0.3 mm for 0.8 nozzles. A zero gap is the soluble interface contract and is never replaced.
+        // Ported from BambuStudio.
+        if (slicing_params.gap_support_object > EPSILON && print_object.print()->uses_multiple_nozzle_diameters()) {
+            static constexpr double max_organic_top_gap = 0.2;
+            double top_gap = 0.;
+            for (size_t region_id = 0; region_id < print_object.num_printing_regions(); ++ region_id) {
+                const PrintRegionConfig &region_config = print_object.printing_region(region_id).config();
+                const double nozzle = std::max(nozzle_diameter_for_filament(print_config, region_config.outer_wall_filament_id.value, false),
+                                               nozzle_diameter_for_filament(print_config, region_config.internal_solid_filament_id.value, false));
+                top_gap = std::max(top_gap, std::min(double(support_top_z_for_nozzle(nozzle)), max_organic_top_gap));
+            }
+            if (top_gap > EPSILON) {
+                // The collision is built from whole object layers, see TreeModelVolumes.
+                top_gap = std::ceil(top_gap / slicing_params.layer_height - EPSILON) * slicing_params.layer_height;
+                this->support_top_distance = scaled<coord_t>(top_gap);
+            }
+        }
         this->support_bottom_distance   = scaled<coord_t>(slicing_params.gap_object_support);
         this->support_roof_enable       = config.support_interface_top_layers.value > 0;
         this->support_roof_layers       = config.support_interface_top_layers.value;
         this->support_floor_enable      = bottom_interface_layers > 0;
         this->support_floor_layers      = bottom_interface_layers;
+        if (slicing_params.use_extruder_layer_heights) {
+            const SupportParameters params(print_object);
+            this->support_line_width = params.support_material_flow.scaled_width();
+            this->support_roof_line_width = params.support_material_interface_flow.scaled_width();
+            const auto grid_layers = [&](size_t interfaces, size_t bases) {
+                return coord_t(std::ceil((interfaces * params.support_material_interface_flow.height() +
+                    bases * params.support_material_flow.height()) / slicing_params.layer_height - EPSILON));
+            };
+            this->support_roof_layers = grid_layers(params.num_top_interface_layers_only(), params.num_top_base_interface_layers);
+            this->support_floor_layers = grid_layers(params.num_bottom_interface_layers_only(), params.num_bottom_base_interface_layers);
+            this->support_bottom_height = this->support_floor_layers * this->layer_height;
+        }
         this->support_roof_pattern      = config.support_interface_pattern;
         this->support_pattern           = config.support_base_pattern;
         this->support_line_spacing      = scaled<coord_t>(config.support_base_pattern_spacing.value);
@@ -152,6 +200,8 @@ struct TreeSupportMeshGroupSettings {
     // Distance of the support structure from the overhang in the X/Y directions.
     // minimum_value: 0,  minimum warning": support_xy_distance - support_line_width * 2, maximum warning: support_xy_distance
     coord_t                         support_xy_distance_overhang            { scaled<coord_t>(0.2) };
+    // Multi nozzle diameter: support_xy_distance_overhang per printing region; empty otherwise.
+    std::vector<coord_t>            support_xy_distance_overhang_per_region;
     // Support Top Distance
     // Distance from the top of the support to the print.
     coord_t                         support_top_distance                    { scaled<coord_t>(0.1) };
@@ -300,6 +350,7 @@ public:
           support_rests_on_model(! mesh_group_settings.support_material_buildplate_only),
           xy_distance(mesh_group_settings.support_xy_distance),
           xy_min_distance(std::min(mesh_group_settings.support_xy_distance, mesh_group_settings.support_xy_distance_overhang)),
+          xy_min_distance_per_region(mesh_group_settings.support_xy_distance_overhang_per_region),
           bp_radius(mesh_group_settings.support_tree_bp_diameter / 2),
           // Increase by half a line overlap, but not faster than 40 degrees angle (0 degrees means zero increase in radius).
           bp_radius_increase_per_layer(std::min(tan(0.7) * layer_height, 0.5 * support_line_width)),
@@ -452,6 +503,10 @@ public:
      */
     coord_t xy_min_distance;
     /*!
+     * \brief Multi nozzle diameter: xy_min_distance per printing region, empty otherwise.
+     */
+    std::vector<coord_t> xy_min_distance_per_region;
+    /*!
      * \brief Amount of layers distance required the top of the support to the model
      */
     size_t z_distance_top_layers;
@@ -523,6 +578,7 @@ public:
         return branch_radius == other.branch_radius && tip_layers == other.tip_layers && branch_radius_increase_per_layer == other.branch_radius_increase_per_layer && layer_start_bp_radius == other.layer_start_bp_radius && bp_radius == other.bp_radius && 
                // as a recalculation of the collision areas is required to set a new min_radius.
                bp_radius_increase_per_layer == other.bp_radius_increase_per_layer && min_radius == other.min_radius && xy_min_distance == other.xy_min_distance &&
+               xy_min_distance_per_region == other.xy_min_distance_per_region &&
                xy_distance - xy_min_distance == other.xy_distance - other.xy_min_distance && // if the delta of xy_min_distance and xy_distance is different the collision areas have to be recalculated.
                support_rests_on_model == other.support_rests_on_model && increase_radius_until_layer == other.increase_radius_until_layer && min_dtt_to_model == other.min_dtt_to_model && max_to_model_radius_increase == other.max_to_model_radius_increase && maximum_move_distance == other.maximum_move_distance && maximum_move_distance_slow == other.maximum_move_distance_slow && z_distance_bottom_layers == other.z_distance_bottom_layers && support_line_width == other.support_line_width && 
                support_line_spacing == other.support_line_spacing && support_roof_line_width == other.support_roof_line_width && // can not be set on a per-mesh basis currently, so code to enable processing different roof line width in the same iteration seems useless.
@@ -737,6 +793,8 @@ public:
     SupportGeneratorLayersPtr&  top_contacts_mutable() { return this->top_contacts; }
 
 public:
+    size_t top_layers() const { return size_t(config.settings.support_roof_layers); }
+
     void add_roof(Polygons &&new_roof, const size_t insert_layer_idx, const size_t dtt_tip)
     {
         std::lock_guard<std::mutex> lock(m_mutex_layer_storage);
@@ -746,19 +804,31 @@ public:
     void add_roof_unguarded(Polygons &&new_roofs, const size_t insert_layer_idx, const size_t dtt_roof)
     {
         assert(support_parameters.has_top_contacts);
-        assert(dtt_roof <= support_parameters.num_top_interface_layers);
-        // ORCA: Reserve one top interface layer but only when top base-interface layers exist.
-        // This prevents all interface layers from being classified as base-interface layers
-        // and preserves correct top contact and interface behavior.
+        assert(dtt_roof <= top_layers());
+        const bool has_base_interface = support_parameters.num_top_base_interface_layers > 0;
         size_t interface_threshold = support_parameters.num_top_interface_layers_only();
-        if (interface_threshold > 0 && support_parameters.num_top_base_interface_layers > 0)
+        if (interface_threshold > 0 && has_base_interface)
             --interface_threshold;
+        if (slicing_parameters.use_extruder_layer_heights) {
+            const double depth = support_parameters.num_top_interface_layers_only() *
+                support_parameters.support_material_interface_flow.height();
+            const size_t count = size_t(std::ceil(depth / slicing_parameters.layer_height - EPSILON));
+            interface_threshold = count > 0 ? count - 1 : 0;
+        }
+        // A contact is one deposited interface layer, which may span several
+        // branch-grid slices. Keep its entire depth in the contact category so
+        // deposition scheduling can recombine even a single-layer interface.
+        const size_t contact_layers = slicing_parameters.use_extruder_layer_heights ?
+            size_t(std::ceil(support_parameters.support_material_interface_flow.height() /
+                             slicing_parameters.layer_height - EPSILON)) : 1;
+        const bool contact = dtt_roof < contact_layers;
+        const bool base_interface = has_base_interface && dtt_roof > interface_threshold;
         SupportGeneratorLayersPtr &layers =
-            dtt_roof == 0 ? this->top_contacts :
-            dtt_roof <= interface_threshold ? this->top_interfaces : this->top_base_interfaces;
+            contact ? this->top_contacts :
+            base_interface ? this->top_base_interfaces : this->top_interfaces;
         SupportGeneratorLayer*& l = layers[insert_layer_idx];
         if (l == nullptr)
-            l = &layer_allocate_unguarded(layer_storage, dtt_roof == 0 ? SupporLayerType::TopContact : SupporLayerType::TopInterface, 
+            l = &layer_allocate_unguarded(layer_storage, contact ? SupporLayerType::TopContact : SupporLayerType::TopInterface,
                     slicing_parameters, config, insert_layer_idx);
         // will be unioned in finalize_interface_and_support_areas()
         append(l->polygons, std::move(new_roofs));

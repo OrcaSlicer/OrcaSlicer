@@ -2840,7 +2840,8 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
         rotate_vector.first += float(M_PI/2.);
     rotate_vector.first += angleBase;
 
-    const bool fit_bridge = params.full_infill() && params.extrusion_role == erBridgeInfill;
+    // When solid spacing is already fitted to the span, narrowing first would adjust bridge flow twice.
+    const bool fit_bridge = params.dont_adjust && params.full_infill() && params.extrusion_role == erBridgeInfill;
     coord_t    bridge_min = 0, bridge_width = 0;
     if (fit_bridge) {
         Polygon contour = surface->expolygon.contour;

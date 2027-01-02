@@ -7493,9 +7493,9 @@ TEST_CASE("the print check measures each warning kind", "[Mcp][CAD]")
         CHECK_THAT(at_preset.at("overhang_mm2").get<double>(), WithinAbs(0.0, 0.01));
     }
     SECTION("bed_adhesion: a small contact, then a narrow one") {
-        CadDocument small = print_block(5, 5, 10);
-        REQUIRE(small.recompute());
-        std::vector<json> found = print_notes(small, "bed_adhesion");
+        CadDocument small_contact = print_block(5, 5, 10);
+        REQUIRE(small_contact.recompute());
+        std::vector<json> found = print_notes(small_contact, "bed_adhesion");
         REQUIRE(found.size() == 1);
         CHECK_THAT(found[0].at("value").get<double>(), WithinAbs(25.0, 1e-3));
         CHECK_THAT(found[0].at("limit").get<double>(), WithinAbs(100.0, 1e-9));

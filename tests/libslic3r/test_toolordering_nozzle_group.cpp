@@ -13,6 +13,8 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -24,6 +26,7 @@
 #include "libslic3r/PrintBase.hpp"
 #include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -1744,6 +1747,30 @@ DynamicPrintConfig h3c_group_config(int shape, const std::vector<double> &filame
 }
 } // namespace
 
+TEST_CASE("H3C printer presets put the TPU285 hotend at dock 8 only on sizes that support it", "[ToolOrdering][H3C]")
+{
+    PresetBundle library, bundle;
+    library.load_vendor_configs_from_json(PROFILES_DIR, "OrcaFilamentLibrary", PresetBundle::LoadSystem,
+                                          ForwardCompatibilitySubstitutionRule::Disable, nullptr, false);
+    bundle.load_vendor_configs_from_json(PROFILES_DIR, "BBL", PresetBundle::LoadSystem,
+                                         ForwardCompatibilitySubstitutionRule::Disable, &library, false);
+    REQUIRE(bundle.error_count() == 0);
+    for (const std::string diameter : {"0.2", "0.4", "0.6", "0.8"}) {
+        CAPTURE(diameter);
+        const Preset *printer = bundle.printers.find_preset("Bambu Lab H3C " + diameter + " nozzle", false);
+        REQUIRE(printer != nullptr);
+        PrintConfig config;
+        config.apply(printer->config, true);
+        const auto nozzles = build_nozzle_list(describe_topology(config, printer->config));
+        REQUIRE(nozzles.size() == 9);
+        for (size_t slot = 0; slot < nozzles.size(); ++slot) {
+            CAPTURE(slot);
+            const bool tpu = diameter != "0.2" && slot == 7;
+            CHECK(nozzles[slot].volume_type == (tpu ? nvtTPU285 : nvtStandard));
+        }
+    }
+}
+
 TEST_CASE("An H3C keeps a 2.85 mm filament on the TPU285 hotend and every other filament off it", "[ToolOrdering][H2C]")
 {
     const int shape = GENERATE(0, 1, 2, 3);
@@ -1940,6 +1967,8 @@ TEST_CASE("Auto For Match grouping on a synced rack puts each filament on its la
     config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 1, 2, 3, 4, 5, 6, 7, 8};
     config.option<ConfigOptionBool>("multi_nozzle_diameter_mode", true)->value = true;
     config.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4", "0.6"};
+    // The only installed 0.6 mm hotends are High Flow. The default map requests Standard for both filaments.
+    config.option<ConfigOptionInts>("filament_volume_map", true)->values = {nvtStandard, nvtHighFlow};
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;

@@ -15,7 +15,7 @@ public:
     virtual ~PurgeTower() = default;
 
     // Plans the tool changes and generates the tower, once the print's tool ordering is built and has a tower.
-    virtual void build(const Print &print, WipeTowerData &data, FakeWipeTower &fake) const = 0;
+    virtual void build(Print &print, WipeTowerData &data, FakeWipeTower &fake, bool foundation_required) const = 0;
 
     // Whether the tool ordering counts a priming extrusion for every filament at the start of the print.
     virtual bool primes_every_extruder() const = 0;

@@ -3,6 +3,7 @@
 // makes std::byte a competing candidate (otherwise the Windows COM headers pulled in via
 // DeviceManager.hpp error with an ambiguous `byte`). wx/timer.h must precede DeviceManager.hpp,
 // which includes DeviceErrorDialog.hpp (uses wxTimerEvent) before its own wx/timer.h include.
+#include <libslic3r/PrintConfig.hpp>
 #ifdef WIN32
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
@@ -28,6 +29,7 @@
 #include <wx/timer.h>
 
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevCalib.h"
 #include "slic3r/GUI/DeviceCore/DevMapping.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
@@ -41,6 +43,41 @@
 
 using json = nlohmann::json;
 using namespace Slic3r;
+
+TEST_CASE("Device status and calibration distinguish TPU285 from TPU High Flow", "[DevMapping][TPU285]")
+{
+    const auto [code, flow, volume, name] = GENERATE(table<std::string, NozzleFlowType, NozzleVolumeType, std::string>({
+        {"HT00", T_FLOW, nvtTPU285, "TPU285"},
+        {"HU00", U_FLOW, nvtTPUHighFlow, "TPU High Flow"},
+    }));
+    CAPTURE(code);
+
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    auto system = obj.GetNozzleSystem();
+    DevNozzleSystemParser::ParseV1_0(json(code), json("0.4"), system, std::nullopt);
+    REQUIRE(system->GetExtNozzles().size() == 1);
+    CHECK(system->GetExtNozzles().begin()->second.GetNozzleFlowType() == flow);
+    CHECK(DevNozzle::ToNozzleVolumeType(flow) == volume);
+    CHECK(DevNozzle::ToNozzleFlowType(volume) == flow);
+    CHECK(DevNozzle::ToNozzleFlowString(flow) == name);
+    CHECK(DevNozzle::GetNozzleFlowTypeString(flow) == name);
+
+    DevCalib calibration(&obj);
+    const json filament = {{"nozzle_id", code + "-0.4"}, {"k_value", 0.02}};
+    DevCalib::ParseV1_0({{"command", "extrusion_cali_get_result"}, {"filaments", {filament}}}, &calibration, false);
+    const auto results = calibration.GetPAResult();
+    REQUIRE(results.size() == 1);
+    CHECK(results.front().nozzle_volume_type == volume);
+}
+
+TEST_CASE("V0 mapping requests name TPU285 and preserve the legacy flow values", "[DevMapping][TPU285]")
+{
+    CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtTPU285) == "TPU285");
+    CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtHighFlow) == "High Flow");
+    CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtStandard) == "Standard");
+    CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtTPUHighFlow) == "Standard");
+    CHECK(int(E_FLOW) == 4); // Existing cached flow values stay stable.
+}
 
 TEST_CASE("AMS tray placeholder state follows the latest status", "[DevFilaSystem]")
 {
@@ -615,4 +652,30 @@ TEST_CASE("The slots of a rack AMS have tray ids of their own", "[DevFilaSystem]
         REQUIRE(tray != tray_map.end());
         CHECK(tray->second == DevAmsSlotId{33, slot});
     }
+}
+
+TEST_CASE("Rack reports determine direct connection with an H3C fallback", "[DevNozzleRack]")
+{
+    // On a direct-connected rack each AMS slot feeds its own hotend, so the send dialog hides the
+    // hotend picker and checks the hotend at the assigned slot.
+    MachineObject h3c(nullptr, nullptr, "test", "h3c", "127.0.0.1");
+    h3c.printer_type = "N10";
+    CHECK(h3c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    MachineObject h2c(nullptr, nullptr, "test", "h2c", "127.0.0.1");
+    h2c.printer_type = "O1C2";
+    CHECK_FALSE(h2c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    MachineObject unknown(nullptr, nullptr, "test", "unknown", "127.0.0.1");
+    const auto rack = unknown.GetNozzleSystem()->GetNozzleRack();
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+    rack->ParseRackInfo({{"info2", 3}}); // type A, calibration bit set
+    CHECK(rack->IsDirectConnectedRack());
+    rack->ParseRackInfo(nlohmann::json::object());
+    CHECK(rack->IsDirectConnectedRack());
+    rack->Reset();
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+
+    h3c.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 1}}); // type AB
+    CHECK_FALSE(h3c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
 }

@@ -1,11 +1,13 @@
 #include "PurgeTower.hpp"
 
+#include "../AdaptiveLayerMerge.hpp"
 #include "../Config.hpp"
 #include "../Geometry.hpp"
 #include "../MultiNozzleUtils.hpp"
 #include "../Point.hpp"
 #include "../Print.hpp"
 #include "../PrintConfig.hpp"
+#include "../Slicing.hpp"
 #include "../libslic3r.h"
 #include "ToolOrdering.hpp"
 #include "WipeTower.hpp"
@@ -26,7 +28,7 @@ namespace {
 class Type1PurgeTower : public PurgeTower
 {
 public:
-    void build(const Print &print, WipeTowerData &data, FakeWipeTower &fake) const override;
+    void build(Print &print, WipeTowerData &data, FakeWipeTower &fake, bool foundation_required) const override;
     bool primes_every_extruder() const override { return false; }
     bool primes_at_print_start(const PrintConfig & /*config*/) const override { return false; }
     bool has_final_purge() const override { return false; }
@@ -37,7 +39,7 @@ public:
 class Type2PurgeTower : public PurgeTower
 {
 public:
-    void build(const Print &print, WipeTowerData &data, FakeWipeTower &fake) const override;
+    void build(Print &print, WipeTowerData &data, FakeWipeTower &fake, bool foundation_required) const override;
     bool primes_every_extruder() const override { return true; }
     bool primes_at_print_start(const PrintConfig &config) const override { return config.single_extruder_multi_material_priming; }
     bool has_final_purge() const override { return true; }
@@ -52,7 +54,20 @@ private:
     }
 };
 
-void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTower &fake) const
+// Multi-diameter mode: a grid layer no nozzle prints on has no filament in the tool ordering and is no layer
+// change. The tower may still print there (its foundation, or a slab that ends between two object layers), so
+// such a layer gets the filament of the tower extrusions. A layer the planner folded into the slab above has an
+// empty result, and a compacted tower skips a sparse layer: both stay without a filament.
+static void seed_emitted_tower_layers(WipeTowerData &data, bool sparse_layers_skipped)
+{
+    std::vector<int> filaments;
+    filaments.reserve(data.tool_changes.size());
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : data.tool_changes)
+        filaments.push_back(layer.empty() || (sparse_layers_skipped && wipe_tower_layer_is_sparse(layer)) ? -1 : layer.front().new_tool);
+    data.tool_ordering.seed_tower_layers(filaments);
+}
+
+void Type1PurgeTower::build(Print &print, WipeTowerData &data, FakeWipeTower &fake, bool foundation_required) const
 {
     const PrintConfig &config = print.config();
     const unsigned int number_of_extruders = (unsigned int) (config.filament_colour.values.size());
@@ -70,9 +85,12 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
                                               : 1.f);
     wipe_tower.set_has_tpu_filament(print.has_tpu_filament());
     // The tower's first layer needs a foundation only when something else prints on the first layer.
-    wipe_tower.set_foundation_required(!data.tool_ordering.empty() &&
-                                       (data.tool_ordering.front().has_object ||
-                                        data.tool_ordering.front().has_support));
+    wipe_tower.set_foundation_required(foundation_required);
+    const bool rack = print.uses_rack_prime_tower();
+    wipe_tower.set_multi_diameter_print(print.uses_multiple_nozzle_diameters());
+    wipe_tower.set_tower_grid_reference_nozzle(float(layer_grid_nozzle_diameter(print.full_print_config())));
+    wipe_tower.set_tower_grid_layer_height(float(print.objects().front()->slicing_parameters().layer_height));
+    wipe_tower.set_per_nozzle_tower_params(multi_nozzle_diameter_mode_enabled(print.full_print_config()));
     // Per-layer filament->nozzle grouping. sort_and_build_data() above publishes it on the Print
     // for by-layer prints; by-object prints publish only later (psSkirtBrim), so fall back to the
     // ToolOrdering's own copy there. set_extruder() below dereferences it, so it must be set first.
@@ -102,7 +120,9 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     wipe_tower.set_shared_print_bed(print.get_extruder_shared_printable_polygon());
     // Set the extruder & material properties at the wipe tower object.
     for (size_t i = 0; i < number_of_extruders; ++i)
-        wipe_tower.set_extruder(i, config, i);
+        wipe_tower.set_extruder(i, config, rack ? size_t(print.get_filament_config_indx(int(i), 0)) : i);
+    if (rack && print.single_diameter_layering_nozzle() > EPSILON)
+        wipe_tower.set_single_diameter_parameters(float(print.single_diameter_layering_nozzle()));
 
     // BBS: remove priming logic
     // data.priming = Slic3r::make_unique<std::vector<WipeTower::ToolChangeResult>>(
@@ -145,9 +165,23 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     for (auto& layer_tools : data.tool_ordering.layer_tools()) { // for all layers
         ++layer_idx;
 
-        if (!layer_tools.has_wipe_tower) continue;
+        if (!layer_tools.has_wipe_tower) {
+            if (!rack)
+                continue;
+            // This layer changes tools directly because it has no wipe-tower visit. Keep the planner's
+            // loaded-filament and nozzle state aligned with the G-code writer before the next tower layer.
+            for (const unsigned int filament_id : layer_tools.extruders) {
+                auto nozzle_info = nozzle_group_result.get_nozzle_for_filament(filament_id, layer_idx);
+                if (!nozzle_info)
+                    continue;
+                current_filament_id = filament_id;
+                nozzle_recorder.set_nozzle_status(nozzle_info->group_id, filament_id, nozzle_info->extruder_id);
+            }
+            continue;
+        }
+        const float tower_z = float(rack ? layer_tools.print_z : layer_tools.wipe_tower_print_z);
         bool first_layer = &layer_tools == &data.tool_ordering.front();
-        wipe_tower.plan_toolchange((float)layer_tools.wipe_tower_print_z, (float)layer_tools.wipe_tower_layer_height, current_filament_id, current_filament_id);
+        wipe_tower.plan_toolchange(tower_z, (float)layer_tools.wipe_tower_layer_height, current_filament_id, current_filament_id);
 
         used_filament_ids.insert(layer_tools.extruders.begin(), layer_tools.extruders.end());
 
@@ -198,7 +232,7 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
                 wipe_volume_nc = 15.f;
             }
 
-            wipe_tower.plan_toolchange((float)layer_tools.wipe_tower_print_z, (float)layer_tools.wipe_tower_layer_height, current_filament_id, filament_id,
+            wipe_tower.plan_toolchange(tower_z, (float)layer_tools.wipe_tower_layer_height, current_filament_id, filament_id,
                 wipe_volume_ec, wipe_volume_nc, volume_to_purge);
             current_filament_id = filament_id;
         }
@@ -216,6 +250,8 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     }
 
     wipe_tower.set_used_filament_ids(std::vector<int>(used_filament_ids.begin(), used_filament_ids.end()));
+    if (!rack && has_extruder_layer_heights(config))
+        wipe_tower.set_tool_layer_heights(LayerHeightTools(print), print.default_object_config().layer_height.value, data.tool_ordering.all_extruders());
 
     std::vector<int> categories;
     for (size_t i = 0; i < config.filament_adhesiveness_category.values.size(); ++i) {
@@ -226,6 +262,12 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     // Generate the wipe tower layers.
     data.tool_changes.reserve(data.tool_ordering.layer_tools().size());
     wipe_tower.generate_new(data.tool_changes);
+    if (rack) {
+        seed_emitted_tower_layers(data, wipe_tower_sparse_layers_skipped(config));
+        auto &changes = data.tool_changes;
+        if (std::all_of(changes.begin(), changes.end(), [](const auto &layer) { return layer.empty(); }))
+            changes.clear();
+    }
     data.depth      = wipe_tower.get_depth();
     data.width      = wipe_tower.width();
     data.brim_width = wipe_tower.get_brim_width();
@@ -233,7 +275,8 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     data.rib_offset = wipe_tower.get_rib_offset();
 
     // Unload the current filament over the purge tower.
-    coordf_t layer_height = print.objects().front()->config().layer_height.value;
+    const coordf_t layer_height = rack && print.single_diameter_layering_nozzle() > EPSILON ?
+        print.objects().front()->slicing_parameters().layer_height : print.objects().front()->config().layer_height.value;
     bool generate_final_purge = true;
     if (data.tool_ordering.back().wipe_tower_partitions > 0) {
         // The wipe tower goes up to the last layer of the print.
@@ -267,7 +310,7 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     fake.outer_wall = wipe_tower.get_outer_wall();
 }
 
-void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTower &fake) const
+void Type2PurgeTower::build(Print &print, WipeTowerData &data, FakeWipeTower &fake, bool /*foundation_required*/) const
 {
     const PrintConfig &config = print.config();
     const unsigned int number_of_extruders = (unsigned int) (config.filament_colour.values.size());
@@ -298,7 +341,7 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
 
     // Set the extruder & material properties at the wipe tower object.
     for (size_t i = 0; i < number_of_extruders; ++i)
-        wipe_tower.set_extruder(i, config);
+        wipe_tower.set_extruder(i, config, print.default_object_config().layer_height.value);
 
     data.priming = Slic3r::make_unique<std::vector<WipeTower::ToolChangeResult>>(
         wipe_tower.prime((float)print.skirt_first_layer_height(), data.tool_ordering.all_extruders(), false));
@@ -316,7 +359,9 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
             for (const auto extruder_id : layer_tools.extruders) {
                 if ((first_layer && extruder_id == data.tool_ordering.all_extruders().back()) || extruder_id !=
                     current_extruder_id) {
-                    float volume_to_wipe = config.prime_volume;
+                    const bool foundation = std::find(layer_tools.foundation_tools.begin(), layer_tools.foundation_tools.end(),
+                                                      extruder_id) != layer_tools.foundation_tools.end();
+                    float volume_to_wipe = foundation ? 0.f : config.prime_volume.value;
                     if (purges_flush_volumes(config)) {
                         volume_to_wipe = wipe_volumes[current_extruder_id][extruder_id]; // total volume to wipe after this toolchange
                         volume_to_wipe *= config.flush_multiplier.get_at(0);
@@ -356,8 +401,9 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
 
     // Unload the current filament over the purge tower.
     coordf_t layer_height = print.objects().front()->config().layer_height.value;
+    const bool independent_columns = wipe_tower.has_independent_tool_layers();
     bool generate_final_purge = true;
-    if (data.tool_ordering.back().wipe_tower_partitions > 0) {
+    if (!independent_columns && data.tool_ordering.back().wipe_tower_partitions > 0) {
         // The wipe tower goes up to the last layer of the print.
         if (wipe_tower.layer_finished()) {
             // The wipe tower is printed to the top of the print and it has no space left for the final extruder purge.
@@ -367,7 +413,7 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
         } else {
             // There is yet enough space at this layer of the wipe tower for the final purge.
         }
-    } else if (config.single_extruder_multi_material) {
+    } else if (!independent_columns && config.single_extruder_multi_material) {
         // The tower stops below the last print layer, but a single-extruder MMU still has to unload the last
         // filament. Unload at the object's top layer so the nozzle doesn't descend into the part on its way
         // to the tower.

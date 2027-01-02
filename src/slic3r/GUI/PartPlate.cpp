@@ -3717,6 +3717,30 @@ bool PartPlate::check_filament_printable(const DynamicPrintConfig &config, wxStr
 {
     error_message.clear();
     FilamentMapMode mode = this->get_real_filament_map_mode(config);
+    const bool supports_tpu285 = get_extruder_supported_nozzle_volume_types(config, 0).count(nvtTPU285) > 0;
+    if (supports_tpu285) {
+        const auto configured = get_configured_nozzle_volume_types(config);
+        const auto assigned = get_real_filament_volume_maps(config);
+        const auto &bundle = *wxGetApp().preset_bundle;
+        for (int id : get_extruders(true)) {
+            if (id < 1 || size_t(id) > bundle.filament_presets.size()) continue;
+            const Preset *filament = bundle.filaments.find_preset(bundle.filament_presets[id - 1], false);
+            const auto *variants = filament ? filament->config.option<ConfigOptionStrings>("filament_extruder_variant") : nullptr;
+            if (!variants) continue;
+            auto candidates = configured;
+            if ((mode == fmmManual || mode == fmmNozzleManual) && size_t(id) <= assigned.size() && assigned[id - 1] != nvtHybrid) {
+                candidates.clear();
+                const auto type = static_cast<NozzleVolumeType>(assigned[id - 1]);
+                if (configured.count(type)) candidates.insert(type);
+            }
+            if (!configured.empty() && std::none_of(candidates.begin(), candidates.end(), [&](NozzleVolumeType type) {
+                    return is_nozzle_printable_for_filament(type, variants->values, bundle.filaments.is_bbl_brand_filament(*filament));
+                })) {
+                error_message = format_wxstr(_L("The selected nozzle cannot print %1%."), from_u8(filament->name));
+                return false;
+            }
+        }
+    }
     // only check printablity if we have explicit map result
     if (mode != fmmManual)
         return true;
@@ -4029,19 +4053,23 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
 {
     // The CLI calls this too, so the plate's filaments are derived from the passed config:
     // get_extruders(bool) reads the same keys off wxGetApp()'s presets, which the CLI has none of.
-    // An explicit count is a floor: init-time and arrange estimates size an empty plate for that
-    // many generic filaments, the lowest ids not already on the plate.
-    std::vector<int> plate_extruders = get_extruders(true, config, config);
-    for (int id = 1; int(plate_extruders.size()) < plate_extruder_size; ++id)
-        if (std::find(plate_extruders.begin(), plate_extruders.end(), id) == plate_extruders.end())
+    // Keep mixed slots for the estimator. Only the arrange/init count and the tower filament
+    // check below need the physical ids.
+    std::vector<int> plate_extruders = get_extruders(true, config, config, /*expand_mixed_slots=*/false);
+    const auto physical = expand_mixed_filament_ids(plate_extruders, config);
+    int count = int(physical.size());
+    for (int id = 1; count < plate_extruder_size; ++id)
+        if (!std::binary_search(physical.begin(), physical.end(), id)) {
             plate_extruders.push_back(id);
+            ++count;
+        }
     // The wipe tower filament joins the tool ordering even when unused (Print::extruders), so
     // validation counts it - but only where there is a tower to join, which is the
     // has_wipe_tower() half of that guard.
     const ConfigOption *wipe_tower_filament_opt = config.option("wipe_tower_filament");
     const ConfigOption *enable_prime_tower_opt  = config.option("enable_prime_tower");
     const int           wipe_tower_filament     = wipe_tower_filament_opt != nullptr ? wipe_tower_filament_opt->getInt() : 0;
-    if (enable_prime_tower_opt != nullptr && enable_prime_tower_opt->getBool() && plate_extruders.size() > 1 && wipe_tower_filament > 0 &&
+    if (enable_prime_tower_opt != nullptr && enable_prime_tower_opt->getBool() && count > 1 && wipe_tower_filament > 0 &&
         std::find(plate_extruders.begin(), plate_extruders.end(), wipe_tower_filament) == plate_extruders.end())
         plate_extruders.push_back(wipe_tower_filament);
     if (plate_extruders.empty())
@@ -4081,7 +4109,7 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     for (int id : plate_extruders)
         if (id > 0)
             filament_ids.push_back(static_cast<unsigned int>(id - 1));
-    return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height);
+    return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height, global_layer_height);
 }
 
 Polygons PartPlate::wipe_tower_obstacles(const DynamicPrintConfig &config) const
@@ -4157,8 +4185,9 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 	const bool  replace_y = y < y_lo - tol || y > y_hi + tol;
 	x = replace_x ? std::clamp(x, x_lo_c, x_hi_c) : std::clamp(x, x_lo, x_hi);
 	y = replace_y ? std::clamp(y, y_lo_c, y_hi_c) : std::clamp(y, y_lo, y_hi);
-	if (relocation != nullptr && (replace_x || replace_y)) {
-		relocation->moved = true;
+	// Even a small snap back onto the bed can push the tower into the model.
+	if (relocation != nullptr && (x != saved_x || y != saved_y)) {
+		relocation->moved = replace_x || replace_y;
 		// The footprint keeps clear of every object and its brim, and turns about its anchor
 		// as the tower does.
 		Polygon tower({ {scaled(-wp_brim_width), scaled(-wp_brim_width)},
@@ -4172,6 +4201,7 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 		// The re-placed spot stands when it is clear. Otherwise take the clear spot nearest the
 		// saved position, keeping the comfort margin where the plate leaves room for it.
 		if (!nearest_clear_wipe_tower_anchor(BoundingBox(placed, placed), tower, objects, placed)) {
+			relocation->moved = true;
 			const Point saved(scaled(saved_x), scaled(saved_y));
 			std::optional<Point> clear = nearest_clear_wipe_tower_anchor(
 				BoundingBox(Point(scaled(x_lo_c), scaled(y_lo_c)), Point(scaled(x_hi_c), scaled(y_hi_c))), tower, objects, saved);
@@ -4229,7 +4259,7 @@ bool PartPlate::fit_wipe_tower_estimate(const DynamicPrintConfig &full_config, D
         return false;
     Vec3d               fitted_pos, fitted_size;
     WipeTowerRelocation relocation;
-    estimate_wipe_tower_polygon(full_config, m_plate_index, fitted_pos, fitted_size, 0, false, &relocation);
+    const auto tower = estimate_wipe_tower_polygon(full_config, m_plate_index, fitted_pos, fitted_size, 0, false, &relocation);
     // No depth: the plate prints no tower.
     if (fitted_size.y() <= 0.)
         return false;
@@ -4239,14 +4269,17 @@ bool PartPlate::fit_wipe_tower_estimate(const DynamicPrintConfig &full_config, D
     ConfigOptionFloat wt_x_opt((float) fitted_pos.x()), wt_y_opt((float) fitted_pos.y());
     wipe_tower_x->set_at(&wt_x_opt, m_plate_index, 0);
     wipe_tower_y->set_at(&wt_y_opt, m_plate_index, 0);
-    // The stored position changes once, so this is shown once per move.
+    // Both move notices expire. Validation owns the collision warning and clears it when
+    // the objects move or the user opens a different plate.
     if (NotificationManager *notifications = wxGetApp().notification_manager(); notifications != nullptr && relocation.moved) {
-        if (relocation.overlaps_objects)
-            notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
-                // TRN %1% is the plate number.
-                format(_u8L("The prime tower on plate %1% no longer fits where it was placed. There is no free space left on the plate for it, so it was moved onto an object."), m_plate_index + 1));
-        else
-            notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+        if (relocation.overlaps_objects) {
+            const Point size = get_extents(tower.poly.contour).size();
+            notifications->push_notification(
+                // TRN %1% is the plate number. %2% and %3% are the estimated width and depth including the brim.
+                format(_u8L("The prime tower on plate %1% was moved onto an object. It needs about %2% × %3% mm including its brim. Move the objects or reduce the tower size."),
+                       m_plate_index + 1, int(std::ceil(unscaled(size.x()))), int(std::ceil(unscaled(size.y())))));
+        } else
+            notifications->push_notification(
                 // TRN %1% is the plate number.
                 format(_u8L("The prime tower on plate %1% no longer fits where it was placed, so it was moved to free space on the plate."), m_plate_index + 1));
     }
@@ -5993,6 +6026,10 @@ static void place_new_filaments_on_hotends(PartPlate &plate, size_t first)
         return;
     std::vector<int> unplaced = nozzle_map;
     std::fill(unplaced.begin() + static_cast<std::ptrdiff_t>(first), unplaced.end(), -1);
+    if (wxGetApp().preset_bundle->multi_nozzle_diameter_mode()) {
+        plate.set_filament_nozzle_maps(unplaced);
+        return;
+    }
     const CustomRackMap map = custom_rack_map(plate, std::move(unplaced), true);
     if (volume_map.size() != nozzle_map.size())
         volume_map.assign(map.volume_map.begin(), map.volume_map.begin() + static_cast<std::ptrdiff_t>(nozzle_map.size()));

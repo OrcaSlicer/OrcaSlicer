@@ -30,6 +30,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -44,6 +45,7 @@
 #include <iterator>
 #include <map>
 #include <math.h>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -722,6 +724,16 @@ TEST_CASE("The G-code header names the first layer temperatures of the filament 
         CHECK(header_value("first_layer_bed_temperature") == 100);
         CHECK(header_value("first_layer_temperature") == 250);
     }
+}
+
+TEST_CASE("Start G-code reads the inlet extrusion temperature of each filament", "[GCode]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"fins_extrude_safe_temp", "0,75"},
+        {"machine_start_gcode", "; inlet temperatures {fins_extrude_safe_temp[0]}/{fins_extrude_safe_temp[1]}"},
+    });
+    const std::string gcode = Test::slice({Test::cube(20)}, config);
+    CHECK(gcode.find("; inlet temperatures 0/75") != std::string::npos);
 }
 
 // Printing by object reassigns the initial filament to each object's first filament while it emits the objects, so
@@ -1862,6 +1874,75 @@ TEST_CASE("A hotend rack printer flushes only a hotend that held another filamen
         else
             CHECK(flushes[i] > 1.);
     }
+}
+
+TEST_CASE("Reopening a rack print preserves hotend swaps and filament reload times", "[GCode][Rack][Regression]")
+{
+    const bool pre_heating = GENERATE(false, true);
+    // A manual rack uses physical positions, which need not be consecutive.
+    enum class Mapping { Automatic, Separate, Shared };
+    const auto mapping = GENERATE(Mapping::Automatic, Mapping::Separate, Mapping::Shared);
+    const bool shared  = mapping == Mapping::Shared;
+    CAPTURE(pre_heating, mapping);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "printer_model", "Bambu Lab H3C" },
+        { "layer_height", 0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "enable_prime_tower", 0 },
+        { "enable_pre_heating", pre_heating },
+        { "extruder_max_nozzle_count", "2" },
+        { "machine_load_filament_time", 15. },
+        { "machine_unload_filament_time", 28. },
+        { "machine_tool_change_time", 4. },
+        { "change_filament_gcode", "T[next_filament_id]\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    if (mapping != Mapping::Automatic) {
+        config.set_deserialize_strict({
+            { "extruder_max_nozzle_count", "7" },
+            { "extruder_nozzle_count", "2" },
+            { "extruder_nozzle_slot", "2,6" },
+            { "extruder_nozzle_diameter", "0.4,0.4" },
+            { "extruder_nozzle_volume_type", "Standard,Standard" },
+            { "filament_map_mode", "Nozzle Manual" },
+            { "filament_map", "1,1" },
+            { "filament_volume_map", "0,0" },
+            { "filament_nozzle_map", shared ? "6,6" : "6,2" },
+        });
+    }
+
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
+    Test::init_print({make_cube(20., 20., 4.), make_cube(20., 20., 4.)}, print, model, config, &overrides);
+    ScopedTemporaryFile temp(".gcode");
+    GCodeProcessorResult result;
+    print.set_status_silent();
+    print.process();
+    print.export_gcode(temp.string(), &result);
+    const auto &stats = result.print_statistics;
+    REQUIRE(stats.total_filament_changes > 10);
+    REQUIRE(stats.total_extruder_changes == (shared ? 0 : stats.total_filament_changes));
+
+    // A fresh processor only has the file, without the slicer's in-memory grouping.
+    GCodeProcessor reopened;
+    reopened.process_file(temp.string());
+    const auto &replay = reopened.get_result();
+    const auto &timing = replay.print_statistics;
+    const auto reopened_group = std::dynamic_pointer_cast<MultiNozzleUtils::LayeredNozzleGroupResult>(replay.nozzle_group_result);
+    REQUIRE(reopened_group);
+    CHECK(reopened_group->get_used_nozzles_in_extruder(0).size() == (shared ? 1u : 2u));
+    CHECK(reopened_group->are_filaments_same_extruder(0, 1) == shared);
+    CHECK(timing.total_filament_changes == stats.total_filament_changes);
+    CHECK(timing.total_extruder_changes == stats.total_extruder_changes);
+    CHECK(timing.total_flush_filament_changes == stats.total_flush_filament_changes);
+    CHECK_THAT(timing.total_filament_load_time, Catch::Matchers::WithinAbs(stats.total_filament_load_time, 1e-3));
+    CHECK_THAT(timing.total_filament_unload_time, Catch::Matchers::WithinAbs(stats.total_filament_unload_time, 1e-3));
+    CHECK_THAT(timing.total_tool_change_time, Catch::Matchers::WithinAbs(stats.total_tool_change_time, 1e-3));
+    constexpr size_t normal = static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal);
+    CHECK_THAT(timing.modes[normal].time, Catch::Matchers::WithinAbs(stats.modes[normal].time, 0.01));
 }
 
 TEST_CASE("The time estimate of a hotend rack print loads each hotend once", "[GCode][Rack]")

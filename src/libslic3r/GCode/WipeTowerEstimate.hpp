@@ -38,9 +38,10 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
 // filament_ids:  0-based filaments purged on the plate. The config cannot see custom G-code tool
 //                changes, so ids derived from the model must include them
 //                (Print::extruders(true)) or a real tower is sized as if it were never built.
-//                A mixed slot may be passed as itself or already expanded: it is sized as its
-//                physical components either way, since those are all the tower ever purges.
+//                Pass mixed slots unexpanded so the estimate can account for sublayer ordering
+//                before counting the physical filaments.
 // layer_height:  thinnest layer the objects are sliced at. The first layer is folded in here.
+// process_height: height used by an Auto tool before the mixed-height grid is subdivided.
 //
 // A raft is deliberately not a reason: normalize_fdm_2 clears enable_prime_tower for a plate
 // purging one filament unless smooth timelapse or wrapping detection is on.
@@ -48,7 +49,8 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase               
                                                  WipeTowerType                    tower_type,
                                                  const std::vector<unsigned int> &filament_ids,
                                                  double                           layer_height,
-                                                 double                           max_object_height);
+                                                 double                           max_object_height,
+                                                 double                           process_height = 0.);
 
 // Whether a prime tower is PRINTED for a plate. The footprint estimate above answers how big a
 // tower is and never reads enable_prime_tower or print_sequence, so it reports a size for a plate

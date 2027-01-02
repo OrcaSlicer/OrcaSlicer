@@ -25,6 +25,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include "libslic3r/Config.hpp"
@@ -334,6 +335,37 @@ TEST_CASE("Trailing tool change at end of file is drained, not dropped", "[GCode
     REQUIRE_THAT(sum_tool_change_time(r_zero), WithinAbs(0.0, 1e-9));
 }
 
+TEST_CASE("A wait after the last move is left out of the print time", "[GCodeTiming][Regression]")
+{
+    const std::string wait = GENERATE("M400 S180\n", "M400 P180000\n", "G4 S180\n");
+    CAPTURE(wait);
+    auto estimate = [](const std::string &after_last_move) {
+        // M400 S0 empties the move queue, so the waits after it stay buffered.
+        const std::string gcode = "G1 X10 Y0 Z0.2 F6000\nG1 X10 Y10\nM400 S0\n" + after_last_move;
+        GCodeProcessor processor;
+        run_processor(processor, make_config(10.0, 5.0, 0.0), gcode.c_str());
+        return processor.get_time(PrintEstimatedStatistics::ETimeMode::Normal);
+    };
+
+    const double without_wait = estimate("");
+    CHECK_THAT(estimate(wait + wait), WithinAbs(without_wait, 1e-2));
+    CHECK_THAT(estimate(wait + "G1 X0 Y10\nG1 X0 Y0\n") - estimate("G1 X0 Y10\nG1 X0 Y0\n"), WithinAbs(180.0, 1e-2));
+}
+
+TEST_CASE("A wait during the print counts when it is still buffered at the end of the file", "[GCodeTiming][Regression]")
+{
+    auto estimate = [](const std::string &wait) {
+        // G4 S3 is matched to the tool change's move, which keeps the tool change buffered ahead of later waits.
+        const std::string gcode = "G4 S3\nT0\nG1 X10 Y0 Z0.2 F6000\nG4 S0\nG1 X10 Y10\nG1 X0 Y10\n" + wait +
+                                  "G1 X0 Y0\nG1 X10 Y0\nM400 S0\nM400 S180\nM400 S180\n";
+        GCodeProcessor processor;
+        run_processor(processor, make_config(10.0, 5.0, 0.0), gcode.c_str());
+        return processor.get_time(PrintEstimatedStatistics::ETimeMode::Normal);
+    };
+
+    CHECK_THAT(estimate("G4 S60\n") - estimate("G4 S0\n"), WithinAbs(60.0, 1e-2));
+}
+
 TEST_CASE("Carried-forward tool-change delay reaches the total without polluting roles", "[GCodeTiming]")
 {
     // A wildcard dwell delay is buffered ahead of the tool-change delay, so when the blocks
@@ -475,6 +507,71 @@ TEST_CASE("Per-slot machine limits follow the active nozzle", "[GCodeTiming][Mul
         REQUIRE_THAT(times[1], Catch::Matchers::WithinRel(100.0 / 200.0, 0.10));
         REQUIRE_THAT(times[2], Catch::Matchers::WithinRel(101.0 / 200.0, 0.10));
     }
+}
+
+TEST_CASE("Revisiting a loaded rack hotend costs a tool change", "[GCodeTiming][MultiNozzle][H3C][Regression]")
+{
+    // #18438: 100 swaps between PLA and 2.85 mm TPU. Compare repeated reloads with
+    // the H3C profile's 4 s switch and the reported 6 s median, excluding motion.
+    const auto [rack_hotends, switch_time, expected_delay] = GENERATE(table<bool, double, double>({
+        {false, 4., 4315.}, // Initial load + 100 unload/load cycles.
+        {true,  4.,  458.}, // Initial load + one cold reload + 100 switches.
+        {true,  6.,  658.},
+    }));
+    CAPTURE(rack_hotends, switch_time);
+    constexpr double load_time = 15.;
+    constexpr double unload_time = 28.;
+    constexpr int swaps = 100;
+    FullPrintConfig config = make_config(load_time, unload_time, switch_time);
+    config.filament_diameter.values = {1.75, 2.85};
+    config.extruder_max_nozzle_count.values = {9};
+    config.handle_hotend_as_extruder.value = rack_hotends;
+
+    std::vector<MultiNozzleUtils::NozzleInfo> nozzles(9);
+    for (int i = 0; i < 9; ++i) {
+        nozzles[i].diameter = "0.4";
+        nozzles[i].volume_type = i == 7 ? nvtTPU285 : nvtStandard;
+        nozzles[i].extruder_id = 0;
+        nozzles[i].group_id = i;
+    }
+    const auto groups = MultiNozzleUtils::LayeredNozzleGroupResult::create({3, 7}, nozzles, {0, 1});
+    REQUIRE(groups.has_value());
+
+    // H3C emits bare T commands, so the streaming processor must consult the slicer's grouping.
+    std::string gcode = "M83\nG1 X10 Y10 Z0.2 F600\nT0\nG1 X20 E1\n";
+    for (int i = 0; i < swaps; ++i)
+        gcode += i % 2 == 0 ? "T1\nG1 X10 E0.4\n" : "T0\nG1 X20 E1\n";
+    gcode += "G1 Y20\n";
+    const auto context = std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(*groups);
+    GCodeProcessor processor;
+    processor.initialize_from_context(context);
+    run_processor(processor, config, gcode.c_str());
+
+    const auto& stats = processor.get_result().print_statistics;
+    CHECK(stats.total_filament_changes == swaps);
+    CHECK_THAT(stats.total_filament_load_time, WithinAbs((rack_hotends ? 2 : swaps + 1) * load_time, 1e-4));
+    CHECK_THAT(stats.total_filament_unload_time, WithinAbs((rack_hotends ? 1 : swaps) * unload_time, 1e-4));
+    CHECK_THAT(stats.total_tool_change_time, WithinAbs(rack_hotends ? swaps * switch_time : 0., 1e-4));
+
+    std::vector<double> delays;
+    for (const auto& move : processor.get_result().moves)
+        if (move.type == EMoveType::Tool_change)
+            delays.push_back(move.time[NORMAL]);
+    REQUIRE(delays.size() == swaps + 1);
+    CHECK_THAT(delays[0], WithinAbs(load_time, 1e-4));
+    CHECK_THAT(delays[1], WithinAbs(rack_hotends ? 43. + switch_time : 43., 1e-4));
+    for (size_t i = 2; i < delays.size(); ++i)
+        REQUIRE_THAT(delays[i], WithinAbs(rack_hotends ? switch_time : 43., 1e-4));
+
+    // Isolate the change overhead in the actual ETA, independently of the statistics above.
+    config.machine_load_filament_time.value = 0.;
+    config.machine_unload_filament_time.value = 0.;
+    config.machine_tool_change_time.value = 0.;
+    GCodeProcessor baseline;
+    baseline.initialize_from_context(context);
+    run_processor(baseline, config, gcode.c_str());
+    const auto mode = PrintEstimatedStatistics::ETimeMode::Normal;
+    CHECK_THAT(processor.get_time(mode) - baseline.get_time(mode), WithinAbs(expected_delay, 1e-2));
 }
 
 TEST_CASE("A rack hotend that holds its filament costs only a tool change", "[GCodeTiming][MultiNozzle][Rack]")

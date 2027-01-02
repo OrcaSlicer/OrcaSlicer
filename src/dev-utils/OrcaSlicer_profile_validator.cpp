@@ -224,6 +224,9 @@ std::string process_and_export(Print &print)
 // Slic3r::PlaceholderParserError.
 std::string slice_two_color_cube_and_export(DynamicPrintConfig cfg, bool is_bbl, bool by_object)
 {
+    // As the CLI: a hotend rack printer is sliced on the coordinate grid of Bambu Studio, every other printer
+    // on the default one. The factor is a global, so it is set for every slice.
+    SCALING_FACTOR = printer_scaling_factor(cfg, SCALING_FACTOR_INTERNAL);
     const Vec2d        center = printable_area_center(cfg);
     const bool         belt   = cfg.opt_bool("belt_printer");
     std::vector<Vec2d> cube_mins;

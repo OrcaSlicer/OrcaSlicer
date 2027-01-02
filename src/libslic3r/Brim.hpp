@@ -14,7 +14,9 @@
 namespace Slic3r {
 
 class Print;
+class Flow;
 class ExtrusionEntityCollection;
+class Flow;
 class PrintTryCancel;
 
 // Produce brim lines around those objects, that have the brim enabled.
@@ -26,8 +28,9 @@ void make_brim(const Print& print, PrintTryCancel try_cancel,
     std::vector<unsigned int>& printExtruders,
     std::map<ObjectInstanceID, ExPolygons>* objectBrimAreasByInstanceOut = nullptr);
 
-ExtrusionEntityCollection makeBrimInfill(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area);
-ExtrusionEntityCollection makeBrimInfillFromPlateCoordinates(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area);
+// brim_flow: the flow the loops are laid with, print.brim_flow() when null (multi-diameter mode passes the object's).
+ExtrusionEntityCollection makeBrimInfill(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area, const Flow *brim_flow = nullptr);
+ExtrusionEntityCollection makeBrimInfillFromPlateCoordinates(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area, const Flow *brim_flow = nullptr);
 
 // BBS: automatically make brim
 ExtrusionEntityCollection make_brim_auto(const Print &print, PrintTryCancel try_cancel, Polygons &islands_area);

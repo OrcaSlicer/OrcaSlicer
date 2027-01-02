@@ -314,9 +314,14 @@ std::vector<double> adaptive_fill_line_spacing(const PrintObject &print_object)
                 return region_id < layer->regions().size() && ! layer->regions()[region_id]->fill_surfaces.empty();
             }))
             continue;
-        double extrusion_width = config.sparse_infill_line_width.get_abs_value(max_nozzle_diameter);
+        // Multi-diameter: the sparse infill is as wide as the nozzle mapped to its filament makes it.
+        const bool  multi  = multi_nozzle_diameter_mode_enabled(print_object.print()->full_print_config());
+        const float nozzle = multi ? nozzle_diameter_for_filament(print_object.print()->config(), unsigned(config.sparse_infill_filament_id.value)) : float(max_nozzle_diameter);
+        double extrusion_width = multi ? Flow::extrusion_width_for_nozzle(config.sparse_infill_line_width,
+            float(primary_nozzle_diameter(print_object.print()->full_print_config())), nozzle, true) :
+            config.sparse_infill_line_width.get_abs_value(max_nozzle_diameter);
         if (extrusion_width == 0.)
-            extrusion_width = default_infill_extrusion_width;
+            extrusion_width = multi ? Flow::auto_extrusion_width(frInfill, nozzle) : default_infill_extrusion_width;
         line_spacing[region_id] = extrusion_width / ((config.sparse_infill_density / 100.0f) * 0.333333333f) * config.fill_multiline.value;
     }
     return line_spacing;

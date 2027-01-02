@@ -1,6 +1,8 @@
 #include <catch2/catch_all.hpp>
 
 #include <cmath>
+#include <libslic3r/PrintConfig.hpp>
+#include <libslic3r/Model.hpp>
 #include <numeric>
 #include <sstream>
 
@@ -9,10 +11,12 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "catch2/catch_message.hpp"
 #include "test_helpers.hpp" // get access to init_print, etc
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
@@ -105,4 +109,29 @@ TEST_CASE("A flow ratio scales the cross-section of a line", "[Flow][Regression]
     const Flow flow(width, 0.2f, 0.2f);
 
     CHECK_THAT(flow.with_flow_ratio(ratio).mm3_per_mm(), Catch::Matchers::WithinRel(ratio * flow.mm3_per_mm(), 1e-4));
+}
+
+// Bambu Studio gives the infill of the first layer a line width of its own on rack printers. Other printers keep
+// one first layer width for every feature.
+TEST_CASE("Rack printers lay the first layer infill at its own line width", "[Flow]")
+{
+    const bool rack = GENERATE(false, true);
+    CAPTURE(rack);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height", 0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "initial_layer_line_width", 0.5 },
+        { "initial_layer_infill_line_width", 0.7 },
+        { "internal_solid_infill_line_width", 0.42 },
+        { "handle_hotend_as_extruder", rack },
+    });
+    Print print;
+    Model model;
+    Test::init_print({ Test::cube(20) }, print, model, config);
+    const PrintObject &object = *print.objects().front();
+    const PrintRegion &region = object.printing_region(0);
+    CHECK_THAT(region.flow(object, frSolidInfill, 0.2, true).width(), Catch::Matchers::WithinAbs(rack ? 0.7 : 0.5, 1e-4));
+    CHECK_THAT(region.flow(object, frPerimeter, 0.2, true).width(), Catch::Matchers::WithinAbs(0.5, 1e-4));
+    CHECK_THAT(region.flow(object, frSolidInfill, 0.2, false).width(), Catch::Matchers::WithinAbs(0.42, 1e-4));
 }

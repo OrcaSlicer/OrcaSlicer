@@ -131,12 +131,11 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
         for (const auto& nozzle_info : nozzle_list) {
             json fila_item_jj;
             fila_item_jj["id"] = (fila.id + 1);
-            fila_item_jj["direction"] = (nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID ? 1 : 2);
+            const bool left_extruder = !m_obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack() && nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID;
+            fila_item_jj["direction"] = left_extruder ? 1 : 2;
             fila_item_jj["group"] = nozzle_info.group_id;
             fila_item_jj["nozzle_d"] = s_get_diameter_str(nozzle_info.diameter);
-            const auto flow = DevNozzle::ToNozzleFlowType(nozzle_info.volume_type);
-            fila_item_jj["nozzle_v"] = (flow == NozzleFlowType::H_FLOW || flow == NozzleFlowType::T_FLOW)
-                                           ? DevNozzle::ToNozzleFlowString(flow) : "Standard";
+            fila_item_jj["nozzle_v"] = DevNozzle::ToV0FilamentNozzleVolumeString(nozzle_info.volume_type);
             fila_item_jj["cate"] = fila.filament_id;
             fila_item_jj["color"] = fila.color;
             filament_info_jj.push_back(fila_item_jj);

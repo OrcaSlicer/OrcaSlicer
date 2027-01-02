@@ -155,10 +155,38 @@ TEST_CASE("Adaptive layer band size follows the nozzle ratio inside the printabl
     CHECK(adaptive_layer_band_size(0.4, 0.2, 0.1) == 2);
     CHECK(adaptive_layer_band_size(0.6, 0.2, 0.1) == 3);
     CHECK(adaptive_layer_band_size(0.4, 0.4, 0.2) == 1);
+    CHECK(adaptive_layer_band_size(0.6, 0.4, 0.2) == 2);
+    CHECK(adaptive_layer_band_size(0.599, 0.4, 0.2) == 1);
+    CHECK(adaptive_layer_band_size(0.6, 0.4, 0.22) == 1); // Two layers exceed the 0.42 mm maximum.
     // 4 x 0.2 = 0.8 is above what a 0.8 nozzle extrudes (0.56), so the band shrinks to 2.
     CHECK(adaptive_layer_band_size(0.8, 0.2, 0.2) == 2);
     CHECK(adaptive_layer_height_range(0.4).contains(0.28));
     CHECK_FALSE(adaptive_layer_height_range(0.4).contains(0.3));
+}
+
+TEST_CASE("Adaptive layer bands cover the whole stack", "[MultiNozzle]")
+{
+    const std::vector<double> heights(8, 0.1);
+    const auto range = adaptive_layer_height_range(0.8);
+
+    auto bands = build_adaptive_layer_bands(heights, 4, range);
+    REQUIRE(bands.size() == 2);
+    CHECK(bands[0].bottom_idx == 0);
+    CHECK(bands[0].top_idx == 3);
+    CHECK(bands[1].bottom_idx == 4);
+    CHECK(bands[1].top_idx == 7);
+    CHECK(bands[1].merged_height == Catch::Approx(0.4));
+
+    // A short tail is folded back rather than left as an orphan.
+    bands = build_adaptive_layer_bands(heights, 5, range);
+    size_t covered = 0;
+    for (const AdaptiveLayerBand &band : bands)
+        covered += band.top_idx - band.bottom_idx + 1;
+    CHECK(covered == heights.size());
+    CHECK(bands.back().top_idx == 7);
+
+    // Nothing merges for a band size of one.
+    CHECK(build_adaptive_layer_bands(heights, 1, range).empty());
 }
 
 TEST_CASE("Layer grid anchors to 0.2 only in multi nozzle diameter mode", "[MultiNozzle]")
@@ -327,8 +355,13 @@ TEST_CASE("A filament size stored with two decimals groups onto the hotend of th
     config.extruder_nozzle_slot.values        = {0, 1};
     config.filament_diameter_map.values       = {"0.40", "0.60"};
 
+    const auto topology = describe_topology(config, config);
+    REQUIRE(topology.nozzles.size() == 9);
+    for (size_t dock = 2; dock < topology.nozzles.size(); ++dock)
+        CHECK_FALSE(topology.nozzles[dock].installed);
+
     FilamentGroupContext ctx{};
-    ctx.nozzle_info.nozzle_list = build_nozzle_list(describe_topology(config, config));
+    ctx.nozzle_info.nozzle_list = build_nozzle_list(topology);
     REQUIRE(ctx.nozzle_info.nozzle_list.size() == 2);
     REQUIRE(ctx.nozzle_info.nozzle_list[1].diameter == "0.6");
     ctx.nozzle_info.extruder_nozzle_list = {{0, {0, 1}}};
@@ -361,6 +394,63 @@ TEST_CASE("A filament size stored with two decimals groups onto the hotend of th
     REQUIRE(nozzles.size() == 2);
     CHECK(nozzles[0] == 0); // the 0.4 filament on the 0.4 Standard hotend
     CHECK(nozzles[1] == 1); // the 0.6 filament on the 0.6 High Flow hotend
+}
+
+TEST_CASE("Pruning physical rack orders preserves the winning order and every AMS alternative", "[MultiNozzle][FilamentGroup][Exhaustive]")
+{
+    // Three identical hotends share the second extruder. Their physical order can still
+    // affect change time when the last filament on one layer starts the next.
+    FilamentGroupContext ctx{};
+    ctx.nozzle_info.nozzle_list = {{"0.4", nvtStandard, 0, 0}, {"0.4", nvtStandard, 1, 1},
+                                   {"0.4", nvtStandard, 1, 2}, {"0.4", nvtStandard, 1, 3}};
+    ctx.nozzle_info.extruder_nozzle_list = {{0, {0}}, {1, {1, 2, 3}}};
+    ctx.machine_info.master_extruder_id  = 1;
+    ctx.machine_info.max_group_size      = {5, 5};
+    ctx.machine_info.prefer_non_model_filament = {false, false};
+    ctx.machine_info.machine_filament_info.resize(2);
+    ctx.model_info.unprintable_filaments.resize(2);
+    ctx.model_info.filament_info.resize(5);
+    ctx.model_info.filament_ids.assign(5, "GFA00");
+    ctx.model_info.selected_nozzle_diameters.resize(5); // Multi-diameter mode with all five diameters on Auto.
+    const std::vector<std::vector<float>> matrix = {
+        {0, 150, 250, 300, 450}, {100, 0, 200, 300, 350}, {150, 200, 0, 250, 300},
+        {400, 350, 300, 0, 150}, {500, 400, 250, 100, 0}};
+    ctx.model_info.flush_matrix = {matrix, matrix};
+    for (int i = 0; i < 5; ++i) {
+        ctx.model_info.layer_filaments.push_back({0, 1, 2, 3, 4});
+        ctx.model_info.layer_filaments.push_back({1, 2, 4});
+        ctx.model_info.layer_filaments.push_back({0, 2, 3});
+    }
+    ctx.group_info.total_filament_num = 5;
+    ctx.group_info.max_gap_threshold  = 0.01;
+    ctx.group_info.mode               = FGMode::FlushMode;
+    ctx.group_info.strategy           = FGStrategy::BestCost;
+    ctx.group_info.filament_volume_map.assign(5, int(nvtHybrid));
+    ctx.speed_info.change_time_params  = {14.5f, 14.5f, 29.f, 29.f};
+    ctx.speed_info.ams_preload_enabled = {false, false};
+
+    const bool pinned = GENERATE(false, true);
+    if (pinned) {
+        ctx.model_info.pinned_nozzles = {-1, 3};
+        ctx.model_info.selected_nozzle_diameters[2] = "0.4";
+        ctx.nozzle_info.per_nozzle_capacity = {2, 1, 1, 1};
+    }
+
+    // A custom sequence disables the bound. Decline every override so the full scorer
+    // evaluates the same problem, including the alternatives kept for AMS matching.
+    FilamentGroup reference(ctx);
+    reference.get_custom_seq = [](int, std::vector<int> &) { return false; };
+    REQUIRE(reference.count_exhaustive_groupings(false) == 4 * 4 * 4 * 4 * 4);
+    int reference_flush = 0;
+    const auto expected = reference.calc_filament_group(&reference_flush);
+    FilamentGroup pruned(ctx);
+    int flush = 0;
+    const auto result = pruned.calc_filament_group(&flush);
+    CHECK(result == expected);
+    CHECK(flush == reference_flush);
+    CHECK(pruned.get_memoryed_groups() == reference.get_memoryed_groups());
+    if (pinned)
+        CHECK(result.at(1) == 3);
 }
 
 TEST_CASE("A synced rack puts each hotend at the address the printer reports", "[MultiNozzle]")

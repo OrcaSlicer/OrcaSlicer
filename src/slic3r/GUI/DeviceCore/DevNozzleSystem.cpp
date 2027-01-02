@@ -111,6 +111,15 @@ std::string DevNozzle::ToNozzleFlowString(const NozzleFlowType& type)
     }
 }
 
+std::string DevNozzle::ToV0FilamentNozzleVolumeString(const NozzleVolumeType& type)
+{
+    switch (type) {
+        case NozzleVolumeType::nvtHighFlow: return "High Flow";
+        case NozzleVolumeType::nvtTPU285: return ToNozzleFlowString(NozzleFlowType::T_FLOW);
+        default: return "Standard";
+    }
+}
+
 wxString DevNozzle::GetNozzleTypeStr(NozzleType type)
 {
     switch (type) {
@@ -656,11 +665,22 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
             {
                 nozzle_obj.m_filament_clr = njon["color_m"].get<std::string>();
             }
+            if (njon.contains("addr_id") && njon["addr_id"].is_number_integer())
+                nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
+            if (njon.contains("snow") && njon["snow"].is_number_integer()) {
+                const int snow = njon["snow"].get<int>();
+                if (DevUtil::get_flag_bits(snow, 0, 8) != 0xff)
+                    nozzle_obj.m_slot_now = DevAmsSlotId{ DevUtil::get_flag_bits(snow, 8, 8), DevUtil::get_flag_bits(snow, 0, 8) };
+            }
+            if (njon.contains("bind_ams") && njon["bind_ams"].is_array())
+                for (const auto &ams_id : njon["bind_ams"])
+                    if (ams_id.is_number_integer())
+                        nozzle_obj.m_bind_ams.push_back(ams_id.get<int>());
 
             // fields ported from Bambu Studio DevNozzleSystemParser::ParseV2_0
             if (njon.contains("addr_id") && njon["addr_id"].is_number_integer()) {
                 nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
-                if (hc_bits_opt.has_value()) {
+                if (hc_bits_opt.has_value() && *nozzle_obj.m_addr_id >= 0 && *nozzle_obj.m_addr_id < 32) {
                     nozzle_obj.m_hc_state = DevUtil::get_flag_bits(hc_bits_opt.value(), nozzle_obj.m_addr_id.value()) != 0;
                 }
             }

@@ -31,7 +31,7 @@
 		"30"
 	],
 	"enable_long_retraction_when_cut": "2",
-	"enable_pre_heating": "0",
+	"enable_pre_heating": "1",
 	"extruder_clearance_dist_to_rod": "56",
 	"extruder_clearance_height_to_lid": "172",
 	"extruder_clearance_height_to_rod": "26",
