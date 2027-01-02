@@ -3,6 +3,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include "libslic3r/Config.hpp"
@@ -148,6 +149,9 @@ class MainFrame : public DPIFrame
     bool     m_loaded {false};
     wxTimer* m_reset_title_text_colour_timer{ nullptr };
     IdleScheduler         m_idle;
+    // The page show_device_after_upload() switched to, which takes no clicks until the timer fires.
+    wxWeakRef<wxWindow>   m_guarded_page;
+    wxTimer               m_click_guard_timer;
     bool                  m_prebuild_started{ false };
     // Loads the Prepare canvas's GL resources while its page is hidden.
     class GLResourcesPrebuild : public LazyBase
@@ -465,6 +469,8 @@ public:
     void        select_tab(wxPanel* panel);
     void        select_tab(const wxString& id = wxString());
     void        request_select_tab(const wxString& id);
+    // Switches to the Device tab, or only offers to if the user has used the app since sending the job.
+    void        show_device_after_upload(std::chrono::steady_clock::time_point sent_at);
     // post_init() needs the plater's canvas on screen to initialize OpenGL; this pass does not
     // build the settings page.
     void        select_prepare_for_gl_init();

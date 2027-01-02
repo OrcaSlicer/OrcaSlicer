@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <memory>
 #include <set>
+#include <chrono>
 #include <string>
 #include <functional>
 #include <boost/filesystem/path.hpp>
@@ -109,6 +110,8 @@ struct PrintHostJob
     PrintHostUpload upload_data;
     std::unique_ptr<PrintHost> printhost;
     bool switch_to_device_tab{false};
+    // When the user sent the job: the switch is left to them if they use the app after that.
+    std::chrono::steady_clock::time_point sent_at{};
     bool cancelled = false;
 
     PrintHostJob() {}
@@ -117,6 +120,7 @@ struct PrintHostJob
         : upload_data(std::move(other.upload_data))
         , printhost(std::move(other.printhost))
         , switch_to_device_tab(other.switch_to_device_tab)
+        , sent_at(other.sent_at)
         , cancelled(other.cancelled)
     {}
 
@@ -130,6 +134,7 @@ struct PrintHostJob
         upload_data = std::move(other.upload_data);
         printhost   = std::move(other.printhost);
         switch_to_device_tab = other.switch_to_device_tab;
+        sent_at = other.sent_at;
         cancelled = other.cancelled;
         return *this;
     }

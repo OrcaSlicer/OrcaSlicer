@@ -289,6 +289,7 @@ private:
     EAppMode        m_app_mode{ EAppMode::Editor };
     bool            m_is_recreating_gui{ false };
     std::chrono::steady_clock::time_point m_last_input{ std::chrono::steady_clock::now() };
+    std::chrono::steady_clock::time_point m_last_action{ m_last_input };
 #ifdef __linux__
     bool            m_opengl_initialized{ false };
 #endif
@@ -484,6 +485,8 @@ public:
     bool is_recreating_gui() const { return m_is_recreating_gui; }
     // Milliseconds since the last mouse or keyboard event the app processed, or main window resize.
     int  input_idle_ms() const;
+    // When the user last clicked, scrolled or pressed a key. Moving the mouse does not count.
+    std::chrono::steady_clock::time_point last_action_time() const { return m_last_action; }
     int  FilterEvent(wxEvent& event) override;
     // The Preferences "Default page" choice, stored as its index: 0 Home, 1 Prepare.
     bool starts_on_prepare() const;

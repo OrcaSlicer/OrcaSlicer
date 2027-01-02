@@ -179,6 +179,7 @@
 #include <wx/display.h>
 #include <wx/window.h>
 #include <wx/wupdlock.h>
+#include <wx/timer.h>
 
 
 using json = nlohmann::json;
@@ -637,6 +638,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     //BBS
     Bind(EVT_SELECT_TAB, [this](wxCommandEvent& evt) {
         m_tabpanel->SelectPageByName(evt.GetString());
+    });
+
+    m_click_guard_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        if (m_guarded_page)
+            m_guarded_page->Enable();
     });
 
     Bind(EVT_SYNC_CLOUD_PRESET, &MainFrame::on_select_default_preset, this);
@@ -4697,6 +4703,30 @@ void MainFrame::request_select_tab(const wxString& id)
     wxCommandEvent* evt = new wxCommandEvent(EVT_SELECT_TAB);
     evt->SetString(id);
     wxQueueEvent(this, evt);
+}
+
+void MainFrame::show_device_after_upload(std::chrono::steady_clock::time_point sent_at)
+{
+    if (m_tabpanel->GetSelectedPageName() == TAB_ID_MONITOR)
+        return;
+
+    if (wxGetApp().last_action_time() > sent_at) {
+        m_plater->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+            NotificationManager::NotificationLevel::ImportantNotificationLevel, _u8L("The upload to the printer is complete."),
+            _u8L("Open Device tab"), [](wxEvtHandler*) {
+                wxGetApp().mainframe->request_select_tab(TAB_ID_MONITOR);
+                return true;
+            });
+        return;
+    }
+
+    m_tabpanel->SelectPageByName(TAB_ID_MONITOR);
+    if (m_tabpanel->GetSelectedPageName() != TAB_ID_MONITOR)
+        return;
+    // A click aimed at the page that was just here must not land on the printer's controls.
+    m_guarded_page = m_tabpanel->GetCurrentPage();
+    m_guarded_page->Disable();
+    m_click_guard_timer.StartOnce(500);
 }
 
 // Set a camera direction, zoom to all objects.

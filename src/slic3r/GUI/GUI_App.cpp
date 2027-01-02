@@ -9839,6 +9839,10 @@ int GUI_App::FilterEvent(wxEvent& event)
     if ((!event.IsCommandEvent() && (event.GetEventCategory() & wxEVT_CATEGORY_USER_INPUT)) ||
         (event.GetEventType() == wxEVT_SIZE && event.GetEventObject() == mainframe))
         m_last_input = std::chrono::steady_clock::now();
+    const wxEventType type = event.GetEventType();
+    if (type == wxEVT_LEFT_DOWN || type == wxEVT_RIGHT_DOWN || type == wxEVT_MIDDLE_DOWN || type == wxEVT_LEFT_DCLICK ||
+        type == wxEVT_MOUSEWHEEL || type == wxEVT_KEY_DOWN || type == wxEVT_CHAR_HOOK)
+        m_last_action = std::chrono::steady_clock::now();
 #ifdef __APPLE__
     // Re-activating the app via Cmd+Tab orders the main frame front and buries an open dialog; AppKit keeps
     // a child window above its parent. Every wxDialog, not only DPIDialog, sends this event once Show(true)

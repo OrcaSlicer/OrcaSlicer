@@ -22,6 +22,7 @@
 #include <boost/filesystem/fstream.hpp>
 #include <clocale>
 #include <cstddef>
+#include <chrono>
 #include <deque>
 #include <algorithm>
 #include <ios>
@@ -21291,6 +21292,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         upload_job.upload_data.source_path = p->m_print_job_data._3mf_path;
     }
 
+    upload_job.sent_at = std::chrono::steady_clock::now();
     p->export_gcode(fs::path(), false, std::move(upload_job));
 }
 int Plater::send_gcode(int plate_idx, Export3mfProgressFn proFn)
