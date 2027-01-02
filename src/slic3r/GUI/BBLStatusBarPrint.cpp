@@ -4,11 +4,13 @@
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/string.h>
+#include <wx/types.h>
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <utility>
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <wx/timer.h>
 #include <wx/gauge.h>
@@ -17,6 +19,7 @@
 #include <wx/frame.h>
 #include "wx/evtloop.h"
 #include <wx/gdicmn.h>
+#include <wx/window.h>
 
 #include "I18N.hpp"
 
@@ -44,8 +47,8 @@ BBLStatusBarPrint::BBLStatusBarPrint(wxWindow *parent, int id)
 
     m_status_text = new wxStaticText(top_panel, wxID_ANY, wxEmptyString);
     m_status_text->SetForegroundColour(wxColour("#363636"));
-    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
-    m_status_text->SetMinSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
+    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), m_self->FromDIP(STATUS_HEIGHT)));
+    m_status_text->SetMinSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), m_self->FromDIP(STATUS_HEIGHT)));
     m_status_text->SetFont(::Label::Body_13);
 
     m_cancelbutton = new Button(m_self, _L("Cancel"));
@@ -129,6 +132,9 @@ BBLStatusBarPrint::BBLStatusBarPrint(wxWindow *parent, int id)
     m_self->SetSizer(m_sizer);
     m_self->Layout();
     m_sizer->Fit(m_self);
+
+    m_parent_min_height = parent->GetMinSize().y;
+    m_parent_max_height = parent->GetMaxSize().y;
 }
 
 void BBLStatusBarPrint::set_prog_block()
@@ -183,10 +189,8 @@ void BBLStatusBarPrint::show_error_info(wxString msg, int code, wxString descrip
     m_link_show_error->Show();
     m_static_bitmap_show_error->Show();
 
-    top_panel->SetMinSize(wxSize(m_self->FromDIP(520), m_self->FromDIP(32)));
-    top_panel->SetMaxSize(wxSize(m_self->FromDIP(520), m_self->FromDIP(32)));
-    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(32)));
-    m_status_text->SetMinSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(32)));
+    m_status_min_height = ERROR_STATUS_HEIGHT;
+    fit_status_text_height();
 
     m_cancelbutton->Show();
     m_self->Layout();
@@ -321,12 +325,61 @@ void BBLStatusBarPrint::set_status_text(const wxString& txt)
     //    m_status_text->SetMinSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(32)));
     //}
     m_status_text->SetLabelText(txt);
+    fit_status_text_height();
     m_self->Layout();
 
     //m_status_text->Wrap(m_self->FromDIP(360));
     //m_status_text->Layout();
     //m_self->Layout();
     //if (is_english_text(str)) m_status_text->Wrap(m_self->FromDIP(280));
+}
+
+void BBLStatusBarPrint::fit_parent_height(int extra_height)
+{
+    // A parent with a fixed height (the send dialog's page book is 32 DIP) would clip the extra lines, so its
+    // min and max height grow by them while they are shown and go back to the original size after.
+    wxWindow *parent = m_self->GetParent();
+    if (parent == nullptr || m_parent_max_height == wxDefaultCoord)
+        return;
+    const int grow = std::max(0, extra_height);
+    const int min_height = m_parent_min_height == wxDefaultCoord ? wxDefaultCoord : m_parent_min_height + grow;
+    parent->SetMinSize(wxSize(parent->GetMinSize().x, min_height));
+    parent->SetMaxSize(wxSize(parent->GetMaxSize().x, m_parent_max_height + grow));
+}
+
+int BBLStatusBarPrint::status_text_width() const
+{
+    int beside = 0;
+    if (m_link_show_error->IsShown())
+        beside = m_link_show_error->GetBestSize().x + m_static_bitmap_show_error->GetBestSize().x + m_self->FromDIP(4);
+    else if (m_stext_percent->IsShown())
+        beside = m_stext_percent->GetTextExtent("100%").x;
+    const int width = m_self->FromDIP(STATUS_PANEL_WIDTH) - beside - m_self->FromDIP(STATUS_TEXT_GAP);
+    return std::clamp(width, m_self->FromDIP(STATUS_TEXT_MIN), m_self->FromDIP(STATUS_TEXT_WIDTH));
+}
+
+void BBLStatusBarPrint::fit_status_text_height()
+{
+    // The status text box takes the row less what sits beside it. A message wider than that (longer translations,
+    // or larger fonts as on GTK) wraps onto a second line, which a one-line-high box cuts off. Size the box, and
+    // the dialog holding it, for the lines the text needs.
+    const int width = status_text_width();
+    wxString  wrapped;
+    format_text(m_status_text, width, m_status_text->GetLabelText(), wrapped);
+    const int lines  = 1 + static_cast<int>(std::count(wrapped.begin(), wrapped.end(), '\n'));
+    const int height = std::max(m_self->FromDIP(m_status_min_height), lines * m_status_text->GetCharHeight() + m_self->FromDIP(STATUS_TEXT_PADDING));
+    if (height == m_status_text->GetMinSize().y && width == m_status_text->GetMinSize().x)
+        return;
+
+    top_panel->SetMinSize(wxSize(m_self->FromDIP(STATUS_PANEL_WIDTH), height));
+    top_panel->SetMaxSize(wxSize(m_self->FromDIP(STATUS_PANEL_WIDTH), height));
+    m_status_text->SetMinSize(wxSize(width, height));
+    m_status_text->SetMaxSize(wxSize(width, height));
+    fit_parent_height(height - m_self->FromDIP(m_status_min_height));
+    if (wxWindow *dialog = wxGetTopLevelParent(m_self)) {
+        dialog->Layout();
+        dialog->Fit();
+    }
 }
 
 void BBLStatusBarPrint::set_percent_text(const wxString &txt)
@@ -378,11 +431,7 @@ void BBLStatusBarPrint::reset()
     m_cancelbutton->Show();
     m_was_cancelled = false;
 
-    top_panel->SetMinSize(wxSize(m_self->FromDIP(520), m_self->FromDIP(26)));
-    top_panel->SetMaxSize(wxSize(m_self->FromDIP(520), m_self->FromDIP(26)));
-    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
-    m_status_text->SetMinSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
-
+    m_status_min_height = STATUS_HEIGHT;
     set_status_text("");
     set_progress(0);
     set_percent_text(wxString::Format("%d%%", 0));
