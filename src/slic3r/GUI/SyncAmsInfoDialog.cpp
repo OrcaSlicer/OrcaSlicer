@@ -1425,6 +1425,40 @@ bool SyncAmsInfoDialog::do_ams_mapping(MachineObject *obj_)
     return true;
 }
 
+// Of several slots holding the same filament, prefers the one on the toolhead the filament was last synced to.
+static void keep_synced_toolheads(MachineObject *printer, std::vector<FilamentInfo> &result)
+{
+    if (!printer->GetFilaSystem()->IsAllToolchanger())
+        return;
+    const auto            &slots     = wxGetApp().preset_bundle->filament_ams_list;
+    const std::vector<int> toolheads = synced_toolheads(wxGetApp().preset_bundle->project_config);
+    const auto toolhead_of = [](const DynamicPrintConfig &slot) { return slot.has("slot_toolhead") ? slot.opt_int("slot_toolhead") : 0; };
+    const auto is_slot_of  = [](const DynamicPrintConfig &slot, const FilamentInfo &f) {
+        return slot.opt_string("ams_id", 0u) == f.ams_id && slot.opt_string("slot_id", 0u) == f.slot_id;
+    };
+    for (FilamentInfo &filament : result) {
+        const int kept = filament.id >= 0 && size_t(filament.id) < toolheads.size() ? toolheads[filament.id] : 0;
+        const auto matched = std::find_if(slots.begin(), slots.end(), [&](const auto &s) { return is_slot_of(s.second, filament); });
+        if (kept == 0 || matched == slots.end() || toolhead_of(matched->second) == kept)
+            continue;
+        const auto same = std::find_if(slots.begin(), slots.end(), [&](const auto &s) {
+            return toolhead_of(s.second) == kept && s.second.opt_string("filament_id", 0u) == matched->second.opt_string("filament_id", 0u) &&
+                   s.second.opt_string("filament_colour", 0u) == matched->second.opt_string("filament_colour", 0u);
+        });
+        if (same == slots.end())
+            continue;
+        const auto assign = [](FilamentInfo &f, const DynamicPrintConfig &slot) {
+            f.ams_id  = slot.opt_string("ams_id", 0u);
+            f.slot_id = slot.opt_string("slot_id", 0u);
+            f.tray_id = atoi(f.ams_id.c_str()) + atoi(f.slot_id.c_str());
+        };
+        const auto holder = std::find_if(result.begin(), result.end(), [&](const FilamentInfo &f) { return is_slot_of(same->second, f); });
+        if (holder != result.end())
+            assign(*holder, matched->second);
+        assign(filament, same->second);
+    }
+}
+
 int map_filaments_to_ams(MachineObject *printer, const std::vector<FilamentInfo> &filaments, std::vector<FilamentInfo> &result)
 {
     const auto &full_config = wxGetApp().preset_bundle->full_config();
@@ -1438,8 +1472,10 @@ int map_filaments_to_ams(MachineObject *printer, const std::vector<FilamentInfo>
             map_opt[2] = false;
             map_opt[3] = false;
         }
-        return DevMappingUtil::ams_filament_mapping(printer, filaments, result, map_opt, std::vector<int>(),
-                                                     wxGetApp().app_config->get_bool("ams_sync_match_full_use_color_dist") ? false : true);
+        const int mapped = DevMappingUtil::ams_filament_mapping(printer, filaments, result, map_opt, std::vector<int>(),
+                                                                wxGetApp().app_config->get_bool("ams_sync_match_full_use_color_dist") ? false : true);
+        keep_synced_toolheads(printer, result);
+        return mapped;
     }
     // single nozzle
     map_opt = {false, true, false, true}; // four values: use_left_ams, use_right_ams, use_left_ext, use_right_ext

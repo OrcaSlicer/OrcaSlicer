@@ -8311,6 +8311,9 @@ bool Tab::select_preset(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
         const bool printer_switched = printer_tab && m_presets->get_selected_preset_name() != previous_preset_name;
+        // The toolheads are the previous printer's.
+        if (printer_switched)
+            m_preset_bundle->project_config.option<ConfigOptionInts>("filament_synced_toolhead", true)->values.clear();
         // Initialize the UI from the current preset.
         if (printer_tab) {
             static_cast<TabPrinter*>(this)->update_pages();

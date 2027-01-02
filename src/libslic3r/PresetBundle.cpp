@@ -4901,7 +4901,9 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         std::string filament_color_type = "";
         std::string filament_preset = "";
         std::vector<std::string> mutli_filament_color;
+        int toolhead = 0; // 1-based, 0 = unknown
     };
+    std::vector<int> ams_toolheads; // along ams_filament_presets
     auto is_double_extruder = get_printer_extruder_count() == 2;
     std::vector<AmsInfo> ams_infos;
     int                  index = 0;
@@ -4915,7 +4917,11 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         auto ams_id     = ams.opt_string("ams_id", 0u);
         auto slot_id    = ams.opt_string("slot_id", 0u);
         auto is_placeholder = ams.has("filament_slot_placeholder") && ams.opt_bool("filament_slot_placeholder", 0u);
+        // Entries the previous tray added take its toolhead.
+        ams_toolheads.resize(ams_filament_presets.size(), ams_infos.empty() ? 0 : ams_infos.back().toolhead);
         ams_infos.push_back({filament_id.empty() ? false : true, false, is_placeholder, filament_color});
+        if (!filament_id.empty() && ams.has("slot_toolhead"))
+            ams_infos.back().toolhead = ams.opt_int("slot_toolhead");
         AMSMapInfo temp = {ams_id, slot_id};
         ams_array_maps.push_back(temp);
         index++;
@@ -5031,6 +5037,8 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
     }
     if (ams_filament_presets.empty())
         return 0;
+    ams_toolheads.resize(ams_filament_presets.size(), ams_infos.back().toolhead);
+    std::vector<int> synced_toolheads; // per project filament
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "get filament_colour and from config";
     ConfigOptionStrings *filament_color = project_config.option<ConfigOptionStrings>("filament_colour");
     ConfigOptionStrings *filament_color_type = project_config.option<ConfigOptionStrings>("filament_colour_type");
@@ -5129,6 +5137,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             }
         }
 
+        synced_toolheads.assign(exist_colors.size(), 0);
         bool mapped_any = false;
         if (use_map && !maps.empty()) {
             for (size_t i = 0; i < exist_colors.size(); i++) {
@@ -5138,6 +5147,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
                 int valid_index = get_map_index(ams_array_maps, maps[i]);
                 if (valid_index >= 0 && valid_index < int(ams_filament_colors.size()) && !ams_filament_colors[valid_index].empty()) {
                     exist_colors[i] = ams_filament_colors[valid_index];
+                    synced_toolheads[i] = ams_infos[valid_index].toolhead;
                     mapped_any = true;
                     if (valid_index < int(ams_multi_color_filment.size()) && !ams_multi_color_filment[valid_index].empty()) {
                         exist_multi_color_filment[i] = ams_multi_color_filment[valid_index];
@@ -5155,6 +5165,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
                     continue;
                 }
                 exist_colors[i] = ams_filament_colors[i];
+                synced_toolheads[i] = ams_toolheads[i];
                 if (i < ams_multi_color_filment.size() && !ams_multi_color_filment[i].empty()) {
                     exist_multi_color_filment[i] = ams_multi_color_filment[i];
                 } else {
@@ -5205,6 +5216,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         auto exist_filament_presets = this->filament_presets;
         std::vector<std::vector<std::string>> exist_multi_color_filment;
         exist_multi_color_filment.resize(exist_colors.size());
+        synced_toolheads.assign(exist_colors.size(), 0);
         for (int i = 0; i < exist_colors.size(); i++) {
             exist_multi_color_filment[i] = {exist_colors[i]};
         }
@@ -5216,6 +5228,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
                     exist_color_types[i]      = ams_filament_color_types[valid_index];
                     exist_filament_presets[i] = synced_preset_name(exist_filament_presets[i], ams_filament_presets[valid_index]);
                     exist_multi_color_filment[i] = ams_multi_color_filment[valid_index];
+                    synced_toolheads[i]       = ams_infos[valid_index].toolhead;
                 } else {
                     BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << "check error: array bound (mapping exist)";
                 }
@@ -5277,6 +5290,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
                 exist_colors.push_back(need_append_colors[i].filament_color);
                 exist_color_types.push_back(need_append_colors[i].filament_color_type);
                 exist_multi_color_filment.push_back(need_append_colors[i].mutli_filament_color);
+                synced_toolheads.push_back(need_append_colors[i].toolhead);
             }
         }
         filament_color->values = exist_colors;
@@ -5305,6 +5319,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
 
             for (size_t i = 0; i < total; i++) {
                 bool is_loaded = (i < ams_infos.size() && ams_infos[i].valid);
+                synced_toolheads.push_back(is_loaded ? ams_infos[i].toolhead : 0);
 
                 if (is_loaded) {
                     // Loaded tray: use tray's filament data
@@ -5353,6 +5368,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             for (size_t i = 0; i < std::min(ams_filament_presets.size(), this->filament_presets.size()); i++)
                 ams_filament_presets[i] = synced_preset_name(this->filament_presets[i], ams_filament_presets[i]);
             this->filament_presets = ams_filament_presets;
+            synced_toolheads = ams_toolheads;
             filament_map->values.resize(ams_filament_colors.size(), 1);
             filament_volume_map->values.resize(ams_filament_colors.size(), static_cast<int>(NozzleVolumeType::nvtStandard));
         }
@@ -5366,6 +5382,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         if (support_interface_filament_opt->value > filament_color_type->values.size())
             support_interface_filament_opt->value = 0;
     }
+    synced_toolheads.resize(this->filament_presets.size(), 0);
     // Re-append mixed filament slots that were stripped before AMS sync
     if (!mixed_snapshots.empty()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": re-appending " << mixed_snapshots.size() << " mixed filament slot(s) after AMS sync";
@@ -5384,6 +5401,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             filament_color_type->values.push_back(snap.color_type);
             ams_multi_color_filment.push_back({snap.color});
             filament_map->values.push_back(1);
+            synced_toolheads.push_back(0);
             if (is_mixed_opt)         is_mixed_opt->values.push_back((unsigned char)true);
             if (mixed_comp_opt)       mixed_comp_opt->values.push_back(snap.mixed_components);
             if (mixed_ratios_opt)     mixed_ratios_opt->values.push_back(snap.mixed_sublayer_ratios);
@@ -5393,6 +5411,9 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             if (mixed_per_part_opt)   mixed_per_part_opt->values.push_back((unsigned char)snap.mixed_gradient_per_part);
         }
     }
+    if (std::all_of(synced_toolheads.begin(), synced_toolheads.end(), [](int toolhead) { return toolhead <= 0; }))
+        synced_toolheads.clear();
+    project_config.option<ConfigOptionInts>("filament_synced_toolhead", true)->values = synced_toolheads;
 
     // Update ams_multi_color_filment
     update_filament_multi_color();

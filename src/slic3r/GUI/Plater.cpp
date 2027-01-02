@@ -6307,6 +6307,8 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
         tray_config.set_key_value("filament_exist", new ConfigOptionBools{tray.is_exists});
         tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{tray.is_slot_placeholder});
+        if (tray.extruder >= 0)
+            tray_config.set_key_value("slot_toolhead", new ConfigOptionInt(tray.extruder + 1));
         std::optional<FilamentBaseInfo> info;
         if (wxGetApp().preset_bundle) {
             info = wxGetApp().preset_bundle->get_filament_by_filament_id(tray.setting_id);
@@ -6785,6 +6787,7 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
         is_support_before.push_back(is_support_filament(i));
         color_before_sync.push_back(color_opt->values[i]);
     }
+    const std::vector<int> toolheads_before_sync = synced_toolheads(project_config);
     MergeFilamentInfo merge_info;
     std::vector<std::pair<DynamicPrintConfig *,std::string>> unknowns;
     auto enable_append  = wxGetApp().app_config->get_bool("enable_append_color_by_sync_ams");
@@ -6959,6 +6962,10 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
         }
     }
     update_filament_levels();
+    if (synced_toolheads(project_config) != toolheads_before_sync) {
+        p->plater->update_project_dirty_from_presets();
+        wxPostEvent(p->plater, SimpleEvent(EVT_SCHEDULE_BACKGROUND_PROCESS, p->plater));
+    }
     return applied;
 }
 
