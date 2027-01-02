@@ -1610,6 +1610,8 @@ public:
     void export_toolpaths_to_obj(const char* filename) const { m_gcode_viewer.export_toolpaths_to_obj(filename); }
 
     void mouse_up_cleanup();
+    // Ends the drag that holds the mouse, as releasing the button does, for a canvas about to be hidden.
+    void end_mouse_drag();
 
     bool are_labels_shown() const { return m_labels.is_shown(); }
     void show_labels(bool show) { m_labels.show(show); }

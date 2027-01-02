@@ -7253,6 +7253,26 @@ void GLCanvas3D::mouse_up_cleanup()
         m_canvas->ReleaseMouse();
 }
 
+void GLCanvas3D::end_mouse_drag()
+{
+    if (!has_mouse_capture())
+        return;
+
+    // A moved object is stored in the model only on release. Any other drag can just stop.
+    if ((m_mouse.dragging && m_mouse.drag.move_volume_idx != -1) || m_gizmos.is_dragging()) {
+        Vec2d pos = m_mouse.position;
+#if ENABLE_RETINA_GL
+        pos /= m_retina_helper->get_scale_factor(); // on_mouse() scales it back
+#endif
+        wxMouseEvent release(wxEVT_LEFT_UP);
+        release.SetEventObject(m_canvas);
+        release.SetX(int(pos.x()));
+        release.SetY(int(pos.y()));
+        on_mouse(release);
+    }
+    mouse_up_cleanup();
+}
+
 bool GLCanvas3D::can_sequential_clearance_show_in_gizmo() {
     switch (m_gizmos.get_current_type()) {
     case GLGizmosManager::EType::Move:
