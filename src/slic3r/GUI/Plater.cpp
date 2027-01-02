@@ -17284,9 +17284,11 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
 LoadType determine_load_type(std::string filename, std::string override_setting = "");
 
 // BBS: FIXME, missing resotre logic
-void Plater::load_project(wxString const& filename2,
-    wxString const& originfile)
+bool Plater::load_project(wxString const& filename2,
+    wxString const& originfile, bool* replaced)
 {
+    if (replaced != nullptr)
+        *replaced = false;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "filename is: " << filename2 << "and originfile is: " << originfile;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__;
     auto filename = filename2;
@@ -17306,7 +17308,7 @@ void Plater::load_project(wxString const& filename2,
     // Run by replace_project(), so a load that stops before it leaves the current project unchanged.
     std::function<void()> close_project;
     if ((result = close_with_confirm(check, &close_project)) == wxID_CANCEL) {
-        return;
+        return false;
     }
 
     // BBS
@@ -17314,7 +17316,7 @@ void Plater::load_project(wxString const& filename2,
         //some error cases happens
         //return directly
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": current loading other project, return directly");
-        return;
+        return false;
     }
 
     m_loading_project = true;
@@ -17333,7 +17335,7 @@ void Plater::load_project(wxString const& filename2,
         switch (determine_load_type(filename.ToStdString())) {
             case LoadType::OpenProject: break; // Do nothing
             case LoadType::LoadGeometry:; strategy = LoadStrategy::LoadModel; break;
-            default: return; // User cancelled
+            default: return false; // User cancelled
         }
     }
     bool load_restore = strategy & LoadStrategy::Restore;
@@ -17358,6 +17360,8 @@ void Plater::load_project(wxString const& filename2,
         reset();
         // Take the Undo / Redo snapshot.
         snapshot.emplace(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
+        if (replaced != nullptr)
+            *replaced = true;
     };
     // A CAD 3MF passes its import dialogs first: the project is replaced only once the file is ready,
     // so a Cancel there keeps the current project.
@@ -17375,7 +17379,7 @@ void Plater::load_project(wxString const& filename2,
                                          replace_when_ready ? replace_project : std::function<void()>());
     // The import was cancelled or failed before the project was replaced.
     if (!snapshot)
-        return;
+        return false;
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
@@ -17455,6 +17459,9 @@ void Plater::load_project(wxString const& filename2,
     p->view3D->set_as_dirty();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
+    // A sliced .gcode.3mf has no objects but opens in Preview: load_files() sets m_exported_file only once its G-code
+    // has loaded, after replace_project() cleared it.
+    return loaded || m_exported_file;
 }
 
 // BBS: save logic
