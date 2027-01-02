@@ -1408,6 +1408,35 @@ PresetBundle::LegacyUserFilamentPresetMigration PresetBundle::migrate_legacy_use
     return result;
 }
 
+static bool lists_printer(const Preset &filament, const std::string &printer_name)
+{
+    const std::vector<std::string> &printers = filament.config.option<ConfigOptionStrings>("compatible_printers")->values;
+    return std::find(printers.begin(), printers.end(), printer_name) != printers.end();
+}
+
+static bool fits_printer(const PresetBundle &bundle, const Preset &filament, const std::string &printer_name)
+{
+    const Preset *printer = bundle.printers.find_preset(printer_name);
+    return printer != nullptr && is_compatible_with_printer(bundle.filaments.get_preset_with_vendor_profile(filament),
+                                                            bundle.printers.get_preset_with_vendor_profile(*printer));
+}
+
+// Of the non-system filaments that share a filament id and a name, drops those that only fit the printer when one lists it.
+template<class PresetType, class GetName>
+static void prefer_listed_filaments(std::vector<PresetType *> &fitting, const std::string &printer_name, GetName get_name)
+{
+    std::set<std::pair<std::string, std::string>> listed;
+    for (PresetType *preset : fitting)
+        if (!preset->is_system && !preset->filament_id.empty() && lists_printer(*preset, printer_name))
+            listed.emplace(preset->filament_id, get_name(*preset));
+    fitting.erase(std::remove_if(fitting.begin(), fitting.end(),
+                                 [&](PresetType *preset) {
+                                     return !preset->is_system && !lists_printer(*preset, printer_name) &&
+                                            listed.count({ preset->filament_id, get_name(*preset) }) > 0;
+                                 }),
+                  fitting.end());
+}
+
 std::optional<FilamentBaseInfo> PresetBundle::get_filament_by_filament_id(const std::string& filament_id, const std::string& printer_name) const
 {
     if (filament_id.empty())
@@ -1416,6 +1445,7 @@ std::optional<FilamentBaseInfo> PresetBundle::get_filament_by_filament_id(const 
     // basic filament info should be same in the parent preset and child preset
     // so just match the filament id is enough
 
+    std::optional<FilamentBaseInfo> fits_unlisted;
     for (auto iter = filaments.begin(); iter != filaments.end(); ++iter) {
         const Preset& filament_preset = *iter;
         const auto& config = filament_preset.config;
@@ -1438,21 +1468,33 @@ std::optional<FilamentBaseInfo> PresetBundle::get_filament_by_filament_id(const 
                 info.temperature_vitrification = config.option<ConfigOptionInts>("temperature_vitrification")->values[0];
 
             if (!printer_name.empty()) {
-                std::vector<std::string> compatible_printers = config.option<ConfigOptionStrings>("compatible_printers")->values;
-                auto iter = std::find(compatible_printers.begin(), compatible_printers.end(), printer_name);
-                if (iter != compatible_printers.end() && config.has("filament_printable")) {
-                    info.filament_printable = config.option<ConfigOptionInts>("filament_printable")->values[0];
-                    if (config.has("filament_extruder_compatibility"))
-                        info.set_filament_extruder_compatibility(config.option<ConfigOptionInts>("filament_extruder_compatibility")->values[0]);
+                if (!config.has("filament_printable"))
+                    continue;
+                info.filament_printable = config.option<ConfigOptionInts>("filament_printable")->values[0];
+                if (config.has("filament_extruder_compatibility"))
+                    info.set_filament_extruder_compatibility(config.option<ConfigOptionInts>("filament_extruder_compatibility")->values[0]);
+                if (lists_printer(filament_preset, printer_name))
                     return info;
-                }
+                if (!fits_unlisted && fits_printer(*this, filament_preset, printer_name))
+                    fits_unlisted = info;
             }
             else {
                 return info;
             }
         }
     }
-    return std::nullopt;
+    return fits_unlisted;
+}
+
+std::vector<const Preset *> PresetBundle::get_user_filaments_for_printer(const std::string &printer_name) const
+{
+    std::vector<const Preset *> fitting;
+    for (const Preset &preset : filaments)
+        if (preset.is_user() && preset.inherits().empty() && fits_printer(*this, preset, printer_name))
+            fitting.push_back(&preset);
+    // A tray reports only the filament id, so the name does not matter here.
+    prefer_listed_filaments(fitting, printer_name, [](const Preset &) { return std::string(); });
+    return fitting;
 }
 
 //BBS: load project embedded presets
@@ -5551,6 +5593,8 @@ std::vector<Preset *> PresetBundle::get_filament_presets_for_printer(const Prese
         if (is_compatible_with_printer(filaments.get_preset_with_vendor_profile(preset), active_printer, &printer_config))
             compatible.push_back(&preset);
     }
+    // A preset detached from its parent keeps the parent's filament id, so different filaments can share one.
+    prefer_listed_filaments(compatible, printer.name, [this](Preset &preset) { return filaments.get_preset_alias(preset, true); });
     return compatible;
 }
 
@@ -5578,11 +5622,10 @@ bool PresetBundle::check_filament_temp_equation_by_printer_type_and_nozzle_for_m
     for (const Preset *preset : filament_iter->second) {
         if (tag_uid == "0" || (tag_uid.size() == 16 && tag_uid.substr(12, 2) == "01")) continue;
         if (preset && !preset->is_user()) continue;
-        ConfigOption *       printer_opt  = const_cast<Preset *>(preset)->config.option("compatible_printers");
-        ConfigOptionStrings *printer_strs = dynamic_cast<ConfigOptionStrings *>(printer_opt);
         bool                 compared = false;
-        for (const std::string &printer_str : printer_strs->values) {
-            if (printer_names.find(printer_str) != printer_names.end()) {
+        for (const std::string &printer_str : printer_names) {
+            const std::vector<const Preset *> fitting = get_user_filaments_for_printer(printer_str);
+            if (std::find(fitting.begin(), fitting.end(), preset) != fitting.end()) {
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " " << __LINE__ << "nozzle temp matching: preset name: " << preset->name << " printer name: " << printer_str;
                 // Compare only once
                 if (!compared) {

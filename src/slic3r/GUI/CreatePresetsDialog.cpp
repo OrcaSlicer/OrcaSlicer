@@ -4468,6 +4468,8 @@ bool EditFilamentPresetDialog::get_same_filament_id_presets(std::string filament
         std::shared_ptr<Preset> new_preset = std::make_shared<Preset>(preset);
         std::vector<std::string> printers;
         get_filament_compatible_printer(new_preset.get(), printers);
+        if (printers.empty())
+            printers.push_back(_u8L("All printers"));
         for (const std::string &printer_name : printers) {
             m_printer_compatible_presets[printer_name].push_back(new_preset);
         }

@@ -2007,6 +2007,7 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
             return out;
         }
         const Preset& default_preset = this->default_preset_for(config);
+        const bool has_compatible_printers = config.has("compatible_printers");
         if (inherit_preset) {
             const std::vector<std::string> legacy_plugin_refs = take_legacy_printer_plugin_manifest(config, m_type);
             preset.config = inherit_preset->config;
@@ -2042,13 +2043,19 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
                                  "\" contains the following incorrect keys: " + incorrect_keys + ", which were removed");
 
         if (preset.type == Preset::TYPE_FILAMENT && preset.is_user() && preset.inherits().empty()) {
-            auto compatible_printers = dynamic_cast<ConfigOptionStrings *>(preset.config.option("compatible_printers", true));
-            if (compatible_printers && compatible_printers->values.empty()) {
-                size_t at_pos = canonical_name.find('@');
-                if (at_pos != std::string::npos && at_pos + 1 < canonical_name.length()) {
-                    compatible_printers->values.push_back(canonical_name.substr(at_pos + 1));
+            std::vector<std::string> &printers = preset.config.option<ConfigOptionStrings>("compatible_printers", true)->values;
+            const size_t              at_pos   = canonical_name.find('@');
+            const std::string         suffix   = at_pos == std::string::npos ? std::string() : canonical_name.substr(at_pos + 1);
+            if (suffix == "System") {
+                // No printer is named "System", so this list is an empty one that an older release rewrote.
+                if (printers == std::vector<std::string>{suffix}) {
+                    printers.clear();
                     out.save_compatible_printers = true;
                 }
+            } else if (!has_compatible_printers && !suffix.empty()) {
+                // An empty list in the file means all printers, so only a missing key is repaired.
+                printers.push_back(suffix);
+                out.save_compatible_printers = true;
             }
         }
 
@@ -2086,9 +2093,9 @@ void PresetCollection::commit_user_preset(UserPresetLoad &&loaded, std::deque<Pr
             // A filesystem error from the rewrite is counted, and the preset still loads.
             try {
                 if (read_only)
-                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " added compatible_printers for preset: " << preset.name << " (not written back)";
+                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " repaired compatible_printers for preset: " << preset.name << " (not written back)";
                 else if (preset.save(nullptr))
-                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " added compatible_printers for preset: " << preset.name;
+                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " repaired compatible_printers for preset: " << preset.name;
                 else
                     ++m_errors; // save() logged why
             } catch (const std::runtime_error &err) {

@@ -5992,23 +5992,15 @@ void MachineObject::update_filament_list()
     for (auto &pair : m_nozzle_filament_data) {
         map_list[pair.second.printer_preset_name] = map_pair{};
     }
-    for (auto &preset : preset_bundle->filaments()) {
-        if (preset.is_user() && preset.inherits() == "") {
-            ConfigOption *       printer_opt  = const_cast<Preset &>(preset).config.option("compatible_printers");
-            ConfigOptionStrings *printer_strs = dynamic_cast<ConfigOptionStrings *>(printer_opt);
-            for (const std::string &printer_str : printer_strs->values) {
-                if (map_list.find(printer_str) != map_list.end()) {
-                    auto &        filament_list = map_list[printer_str];
-                    // Every variant's range, so a change to any of them rechecks the trays
-                    std::vector<int> min_temps{-1}, max_temps{-1};
-                    if (auto *opt_min = preset.config.option<ConfigOptionInts>("nozzle_temperature_range_low"))
-                        min_temps = opt_min->values;
-                    if (auto *opt_max = preset.config.option<ConfigOptionInts>("nozzle_temperature_range_high"))
-                        max_temps = opt_max->values;
-                    filament_list[preset.filament_id] = std::make_pair(min_temps, max_temps);
-                    break;
-                }
-            }
+    for (auto &[printer_name, filament_list] : map_list) {
+        for (const Preset *preset : preset_bundle->get_user_filaments_for_printer(printer_name)) {
+            // Every variant's range, so a change to any of them rechecks the trays
+            std::vector<int> min_temps{-1}, max_temps{-1};
+            if (auto *opt_min = preset->config.option<ConfigOptionInts>("nozzle_temperature_range_low"))
+                min_temps = opt_min->values;
+            if (auto *opt_max = preset->config.option<ConfigOptionInts>("nozzle_temperature_range_high"))
+                max_temps = opt_max->values;
+            filament_list[preset->filament_id] = std::make_pair(min_temps, max_temps);
         }
     }
 
