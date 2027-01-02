@@ -103,7 +103,7 @@ namespace UndoRedo {
 }
 
 namespace GUI {
-enum class LoadType : unsigned char;
+struct ProjectOpenChoice;
 class SyncAmsInfoDialog;
 struct MixedFilamentResult;
 class MainFrame;
@@ -452,6 +452,7 @@ public:
                     bool reload_presets = true);
     // BBS: save & backup
     void load_project(wxString const & filename = "", wxString const & originfile = "-");
+    void load_project(wxString const & filename, wxString const & originfile, const ProjectOpenChoice& choice);
     // `path` saves there without asking (automation); empty keeps the interactive behaviour.
     int save_project(bool saveAs = false, const wxString& path = {});
     //BBS download project by project id
@@ -464,7 +465,7 @@ public:
 
     bool open_3mf_file(const boost::filesystem::path &file_path);
     // Batch import resolves the project/geometry question once before staging the whole set.
-    bool open_3mf_file(const boost::filesystem::path &file_path, LoadType resolved_type);
+    bool open_3mf_file(const boost::filesystem::path &file_path, const ProjectOpenChoice& choice);
     int  get_3mf_file_count(std::vector<boost::filesystem::path> paths);
     void add_file();
     // Returns false when no object was added (e.g. the user cancelled the load dialog). Without fname the

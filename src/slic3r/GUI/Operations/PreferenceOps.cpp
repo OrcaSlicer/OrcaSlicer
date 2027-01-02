@@ -241,7 +241,6 @@ std::vector<Preference> build_table()
     t.section(kFiles, L("Project"));
     t.choice(SETTING_PROJECT_LOAD_BEHAVIOUR, L("Load behavior"),
              {{OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_ALL, L("Load All")},
-              {OPTION_PROJECT_LOAD_BEHAVIOUR_ASK_WHEN_RELEVANT, L("Ask When Relevant")},
               {OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK, L("Always Ask")},
               {OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY, L("Load Geometry Only")}},
              {L("Should printer/filament/process settings be loaded when opening a 3MF file?")});

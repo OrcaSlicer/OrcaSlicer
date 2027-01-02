@@ -31,6 +31,22 @@ TEST_CASE("Full collision-volume previews are opt-in and retain the user's prefe
     CHECK(config.get_bool("show_collision_volumes"));
 }
 
+TEST_CASE("Opening a 3MF asks by default and keeps a choice made not to", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_defaults();
+    CHECK(config.get(SETTING_PROJECT_LOAD_BEHAVIOUR) == OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK);
+
+    // A former option, which asked only in some cases.
+    config.set(SETTING_PROJECT_LOAD_BEHAVIOUR, "ask_when_relevant");
+    config.set_defaults();
+    CHECK(config.get(SETTING_PROJECT_LOAD_BEHAVIOUR) == OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK);
+
+    config.set(SETTING_PROJECT_LOAD_BEHAVIOUR, OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_ALL);
+    config.set_defaults();
+    CHECK(config.get(SETTING_PROJECT_LOAD_BEHAVIOUR) == OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_ALL);
+}
+
 TEST_CASE("A false check-stable-only preference leaves the update channel empty", "[AppConfig]")
 {
     AppConfig config;
