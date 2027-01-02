@@ -200,14 +200,29 @@ std::vector<Preference> build_table()
          {"deutan",  L("Colorblind friendly (Green-weak)")},
          {"protan",  L("Colorblind friendly (Red-weak)")},
          {"tritan",  L("Colorblind friendly (Blue-weak)")}},
-        {L("Colors of the color scales of the sliced preview (speed, flow, layer time, etc.), the axes, the two-color "
-           "pairs of the measure, assembly and cut tools, and the brushes and overhang highlight of the painting tools "
-           "(supports, seam, fuzzy skin, etc.).\n"
+        {L("Colors of the axes, the two-color pairs of the measure, assembly and cut tools, and the brushes and overhang "
+           "highlight of the painting tools (supports, seam, fuzzy skin, etc.). The color scales of the sliced preview "
+           "have their own option, \"Preview color range\".\n"
            "The colorblind friendly sets keep these colors easier to tell apart:\n"
            "Green-weak: deuteranopia and deuteranomaly\n"
            "Red-weak: protanopia and protanomaly\n"
            "Blue-weak: tritanopia and tritanomaly")}
     );
+    // ORCA: the values are the names in PREVIEW_COLOR_RANGE_NAMES of GUI_Colors.cpp
+    t.choice("preview_color_range", L("Preview color range"),
+             {{"default",    L("Default")},
+              {"spectral",   L("Spectral")},
+              {"thermal",    L("Thermal")},
+              {"gauge",      L("Gauge")},
+              {"analysis",   L("Analysis")},
+              {"colorblind", L("Colorblind friendly")}},
+             {L("Colors of the color scales of the sliced preview (speed, flow, layer time, etc.).\n"
+                "Default: blue for low values, through green and yellow, to red for high values.\n"
+                "Spectral: blue to red through pale colors, with evenly spaced steps.\n"
+                "Thermal: dark purple to light yellow, so brightness alone shows low and high values.\n"
+                "Gauge: dark teal, through bright green and yellow, to orange and red, as the dial of a gauge.\n"
+                "Analysis: blue to red through cyan, green and yellow in vivid colors, as in engineering contour plots.\n"
+                "Colorblind friendly: blue to red, with colors that stay apart for red-weak, green-weak and blue-weak vision.")});
 
     //// GENERAL > Features
     t.section(kGeneral, L("Features"));
@@ -908,10 +923,8 @@ void apply_preference(const std::string& key)
     } else if (key == "ui_color_set") {
         // ORCA: apply the color set immediately
         set_ui_color_set(config.get(key));
-        if (GLCanvas3D* canvas = preview_canvas()) {
-            canvas->get_gcode_viewer().update_ranges_colors();
+        if (GLCanvas3D* canvas = preview_canvas())
             redraw_preview(*canvas);
-        }
         if (Plater* plater = wxGetApp().plater()) {
             if (GLCanvas3D* canvas = plater->get_view3D_canvas3D()) {
                 canvas->set_as_dirty();
@@ -925,6 +938,13 @@ void apply_preference(const std::string& key)
                 canvas->set_as_dirty();
                 canvas->request_extra_frame();
             }
+    } else if (key == "preview_color_range") {
+        // ORCA: apply the color range immediately to the currently loaded preview
+        set_preview_color_range(config.get(key));
+        if (GLCanvas3D* canvas = preview_canvas()) {
+            canvas->get_gcode_viewer().update_ranges_colors();
+            redraw_preview(*canvas);
+        }
     } else if (key == "preview_translucent_filaments") {
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {
