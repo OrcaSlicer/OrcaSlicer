@@ -91,7 +91,7 @@ CalibrationFilamentMode get_cali_filament_mode(MachineObject* obj, CalibMode mod
 
 
     if (mode == CalibMode::Calib_PA_Line) {
-        if (obj->get_printer_series() == PrinterSeries::SERIES_X1)
+        if (obj->get_printer_series() == PrinterSeries::SERIES_X1 || obj->get_printer_arch() == PrinterArch::ARCH_I3)
             return CalibrationFilamentMode::CALI_MODEL_MULITI;
         else if (obj->get_printer_series() == PrinterSeries::SERIES_P1P)
             return CalibrationFilamentMode::CALI_MODEL_SINGLE;

@@ -17,6 +17,7 @@
 #include "slic3r/GUI/StatusPanel.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/ReleaseNote.hpp"
+#include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
 #include <cassert>
 #include <string>
@@ -181,6 +182,9 @@ void CalibrationCaliPage::set_cali_img()
                         image_name += "_left";
                     }
                 }
+                // ORCA: the extruder count is unknown until the printer reports it, so the name may not match an image yet
+                if (!boost::filesystem::exists(resources_dir() + "/images/" + image_name + ".png"))
+                    image_name = "fd_calibration_auto";
                 m_picture_panel->set_bmp(ScalableBitmap(this, image_name, 400));
             }
             else {
@@ -225,6 +229,8 @@ void CalibrationCaliPage::clear_last_job_status()
 
 void CalibrationCaliPage::update(MachineObject* obj)
 {
+    const bool device_changed = curr_obj != obj;
+    curr_obj = obj;
     if (this->IsShown()) {
         if (obj) {
             if (obj->print_status != "RUNNING") {
@@ -252,7 +258,7 @@ void CalibrationCaliPage::update(MachineObject* obj)
     // enable calibration when finished
     bool enable_cali = false;
     if (obj) {
-        if (obj->GetExtderSystem()->GetCurrentExtderId() != m_cur_extruder_id) {
+        if (device_changed || obj->GetExtderSystem()->GetCurrentExtderId() != m_cur_extruder_id) {
             m_cur_extruder_id = obj->GetExtderSystem()->GetCurrentExtderId();
             set_cali_img();
         }
