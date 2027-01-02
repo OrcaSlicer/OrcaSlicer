@@ -4,6 +4,7 @@
 ///|/
 #include "ViewerImpl.hpp"
 #include "../include/GCodeInputData.hpp"
+#include "../include/ParallelBlocks.hpp"
 #ifndef ENABLE_OPENGL_ES
 #include "SegmentCulling.hpp"
 #endif // ENABLE_OPENGL_ES
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include "../include/Types.hpp"
 #include <array>
+#include <atomic>
 #include "../include/PathVertex.hpp"
 #include "Bitset.hpp"
 #include "../include/ColorPrint.hpp"
@@ -1097,62 +1099,65 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
         return;
 
     if (positions != nullptr)
-        positions->reserve(vertices.size());
+        positions->resize(vertices.size());
     if (heights_widths_angles != nullptr)
-        heights_widths_angles->reserve(vertices.size());
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        const PathVertex& v = vertices[i];
-        const bool prev_line_valid = i > 0 && valid_lines_bitset[i - 1];
-        const Vec3 prev_line = prev_line_valid ? v.position - vertices[i - 1].position : ZERO;
-        const bool this_line_valid = is_line(vertices, i);
-        const Vec3 this_line = this_line_valid ? vertices[i + 1].position - v.position : ZERO;
+        heights_widths_angles->resize(vertices.size());
+    for_each_block(vertices.size(), [&](size_t, size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            const PathVertex& v = vertices[i];
+            // not read from the bitset, whose bits another block may not have set yet
+            const bool prev_line_valid = i > 0 && is_line(vertices, i - 1);
+            const Vec3 prev_line = prev_line_valid ? v.position - vertices[i - 1].position : ZERO;
+            const bool this_line_valid = is_line(vertices, i);
+            const Vec3 this_line = this_line_valid ? vertices[i + 1].position - v.position : ZERO;
 
-        if (this_line_valid) {
-            // there is a valid path between point i and i+1.
-        }
-        else {
-            // the connection is invalid, there should be no line rendered, ever
-            if (update_bitset)
-                valid_lines_bitset.reset(i);
-        }
-        
-        if (positions != nullptr) {
-            // ORCA: the last component, there to comply with GL_RGBA32F format, carries the layer the shaders grey and dim by,
-            // plus 0.5 at the joint of two segments, which the shaders read as an int, see joint_a in Segments_Vertex_Shader
-            const Vec3 position = drawn_position(v, layer_up);
-            positions->push_back({ position[0], position[1], position[2],
-                                   static_cast<float>(v.layer_id) + (is_joint(vertices, i) ? 0.5f : 0.0f) });
-        }
-
-        if (heights_widths_angles != nullptr) {
-            float height = 0.0f;
-            float width = 0.0f;
-            if (v.is_travel()) {
-                height = travels_radius;
-                width  = travels_radius;
-            }
-            else if (v.is_wipe()) {
-                height = wipes_radius;
-                width  = wipes_radius;
+            if (this_line_valid) {
+                // there is a valid path between point i and i+1.
             }
             else {
-                height = v.height;
-                width = v.width;
+                // the connection is invalid, there should be no line rendered, ever
+                if (update_bitset)
+                    valid_lines_bitset.reset(i);
             }
-            
-            // ORCA: Set bias for wipes and options to avoid z-fighting
-            float bias = 0.0f;
-            if (v.is_wipe())
-                bias = WIPES_BIAS;
-            else if (v.is_option())
-                bias = 0.1f;
 
-            // the last component is a dummy float to comply with GL_RGBA32F format
-            // ORCA: Pass bias to shader
-            heights_widths_angles->push_back({ height, width,
-                std::atan2(dot(cross(prev_line, this_line), layer_up), dot(prev_line, this_line)), bias });
+            if (positions != nullptr) {
+                // ORCA: the last component, there to comply with GL_RGBA32F format, carries the layer the shaders grey and dim by,
+                // plus 0.5 at the joint of two segments, which the shaders read as an int, see joint_a in Segments_Vertex_Shader
+                const Vec3 position = drawn_position(v, layer_up);
+                (*positions)[i] = { position[0], position[1], position[2],
+                                    static_cast<float>(v.layer_id) + (is_joint(vertices, i) ? 0.5f : 0.0f) };
+            }
+
+            if (heights_widths_angles != nullptr) {
+                float height = 0.0f;
+                float width = 0.0f;
+                if (v.is_travel()) {
+                    height = travels_radius;
+                    width  = travels_radius;
+                }
+                else if (v.is_wipe()) {
+                    height = wipes_radius;
+                    width  = wipes_radius;
+                }
+                else {
+                    height = v.height;
+                    width = v.width;
+                }
+
+                // ORCA: Set bias for wipes and options to avoid z-fighting
+                float bias = 0.0f;
+                if (v.is_wipe())
+                    bias = WIPES_BIAS;
+                else if (v.is_option())
+                    bias = 0.1f;
+
+                // the last component is a dummy float to comply with GL_RGBA32F format
+                // ORCA: Pass bias to shader
+                (*heights_widths_angles)[i] = { height, width,
+                    std::atan2(dot(cross(prev_line, this_line), layer_up), dot(prev_line, this_line)), bias };
+            }
         }
-    }
+    });
 }
 
 void ViewerImpl::load(GCodeInputData&& gcode_data)
@@ -1174,10 +1179,23 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     m_layer_up = gcode_data.layer_up;
 
     m_extrusions_box = get_bounding_box({ EMoveType::Extrude });
+
+    // ORCA: the vertices where the layer changes, and the time printed before each. The sums of times are made in a
+    // single thread: the order a float sum is made in changes its result.
+    struct LayerStart
+    {
+        uint32_t layer_id;
+        uint32_t vertex_id;
+        std::array<float, TIME_MODES_COUNT> time;
+    };
+    std::vector<LayerStart> layer_starts;
+    const PathVertex* last_extrusion = nullptr;
     for (size_t i = 0; i < m_vertices.size(); ++i) {
         const PathVertex& v = m_vertices[i];
 
         m_layers.update(v, static_cast<uint32_t>(i));
+        if (i == 0 || v.layer_id != m_vertices[i - 1].layer_id)
+            layer_starts.push_back({ v.layer_id, static_cast<uint32_t>(i), m_total_time });
 
         for (size_t j = 0; j < TIME_MODES_COUNT; ++j) {
             m_total_time[j] += v.times[j];
@@ -1192,13 +1210,14 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         if (v.type == EMoveType::Extrude) {
             m_extrusion_roles.add(v.role, v.times);
 
-            auto estruder_it = m_used_extruders.find(v.extruder_id);
-            if (estruder_it == m_used_extruders.end())
-                estruder_it = m_used_extruders.insert({ v.extruder_id, std::vector<ColorPrint>() }).first;
-            if (estruder_it->second.empty() || estruder_it->second.back().color_id != v.color_id) {
-                const ColorPrint cp = { v.extruder_id, v.color_id, v.layer_id, m_total_time };
-                estruder_it->second.emplace_back(cp);
+            if (last_extrusion == nullptr || last_extrusion->extruder_id != v.extruder_id || last_extrusion->color_id != v.color_id) {
+                std::vector<ColorPrint>& color_prints = m_used_extruders[v.extruder_id];
+                if (color_prints.empty() || color_prints.back().color_id != v.color_id) {
+                    const ColorPrint cp = { v.extruder_id, v.color_id, v.layer_id, m_total_time };
+                    color_prints.emplace_back(cp);
+                }
             }
+            last_extrusion = &v;
         }
 
         if (i > 0) {
@@ -1219,41 +1238,37 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     }
 
     // Populate layer_duration for each vertex from the accumulated layer times
-    for (PathVertex& v : m_vertices) {
-        v.layer_duration = m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
-    }
+    for_each_block(m_vertices.size(), [this](size_t, size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            PathVertex& v = m_vertices[i];
+            v.layer_duration = m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
+        }
+    });
 
-    // Index of the first vertex of each layer, walked back to front so that a layer with no
-    // vertex of its own inherits the next layer's index and the array stays non-decreasing.
+    // Index of the first vertex of each layer, and the running time there, summed in vertex order so that
+    // get_estimated_time_at() matches a full accumulation exactly.
     if (!m_layers.empty()) {
-        const uint32_t vertices_count = static_cast<uint32_t>(m_vertices.size());
-        m_layer_first_vertex.assign(m_layers.count(), vertices_count);
-        for (uint32_t i = vertices_count; i > 0; --i) {
-            const uint32_t layer_id = m_vertices[i - 1].layer_id;
-            if (layer_id < m_layer_first_vertex.size())
-                m_layer_first_vertex[layer_id] = i - 1;
-        }
-        for (size_t i = m_layer_first_vertex.size() - 1; i > 0; --i)
-            m_layer_first_vertex[i - 1] = std::min(m_layer_first_vertex[i - 1], m_layer_first_vertex[i]);
-        m_layers_in_vertex_order = std::is_sorted(m_vertices.begin(), m_vertices.end(),
-            [](const PathVertex& a, const PathVertex& b) { return a.layer_id < b.layer_id; });
-
-        // the running time at each layer's first vertex, summed in vertex order so that
-        // get_estimated_time_at() matches a full accumulation exactly
-        std::array<float, TIME_MODES_COUNT> running{};
-        for (std::vector<float>& times : m_layer_start_times)
-            times.assign(m_layer_first_vertex.size(), 0.0f);
-        size_t layer = 0;
-        for (size_t i = 0; i <= m_vertices.size(); ++i) {
-            for (; layer < m_layer_first_vertex.size() && m_layer_first_vertex[layer] == i; ++layer) {
+        m_layer_first_vertex.assign(m_layers.count(), static_cast<uint32_t>(m_vertices.size()));
+        for (size_t j = 0; j < TIME_MODES_COUNT; ++j)
+            m_layer_start_times[j].assign(m_layers.count(), m_total_time[j]);
+        for (const LayerStart& start : layer_starts) {
+            if (start.layer_id < m_layer_first_vertex.size() && start.vertex_id < m_layer_first_vertex[start.layer_id]) {
+                m_layer_first_vertex[start.layer_id] = start.vertex_id;
                 for (size_t j = 0; j < TIME_MODES_COUNT; ++j)
-                    m_layer_start_times[j][layer] = running[j];
-            }
-            if (i < m_vertices.size()) {
-                for (size_t j = 0; j < TIME_MODES_COUNT; ++j)
-                    running[j] += m_vertices[i].times[j];
+                    m_layer_start_times[j][start.layer_id] = start.time[j];
             }
         }
+        // Walked back to front so that a layer with no vertex of its own inherits the next layer's
+        // index and the array stays non-decreasing.
+        for (size_t i = m_layer_first_vertex.size() - 1; i > 0; --i) {
+            if (m_layer_first_vertex[i] < m_layer_first_vertex[i - 1]) {
+                m_layer_first_vertex[i - 1] = m_layer_first_vertex[i];
+                for (std::vector<float>& times : m_layer_start_times)
+                    times[i - 1] = times[i];
+            }
+        }
+        m_layers_in_vertex_order = std::is_sorted(layer_starts.begin(), layer_starts.end(),
+            [](const LayerStart& a, const LayerStart& b) { return a.layer_id < b.layer_id; });
     }
 
     if (!m_layers.empty())
@@ -1275,8 +1290,6 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     // the last component is a dummy float to comply with GL_RGBA32F format
     std::vector<Vec4> positions;
     std::vector<Vec4> heights_widths_angles;
-    positions.reserve(m_vertices.size());
-    heights_widths_angles.reserve(m_vertices.size());
     extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_layer_up, m_valid_lines_bitset, &positions, &heights_widths_angles, true);
 
     if (!positions.empty()) {
@@ -1370,13 +1383,24 @@ Interval ViewerImpl::get_drawn_vertices_range() const
     return range;
 }
 
+// the indices listed by each block, one list after the other
+static std::vector<uint32_t> join(const std::vector<std::vector<uint32_t>>& lists)
+{
+    size_t count = 0;
+    for (const std::vector<uint32_t>& list : lists)
+        count += list.size();
+    std::vector<uint32_t> ret;
+    ret.reserve(count);
+    for (const std::vector<uint32_t>& list : lists)
+        ret.insert(ret.end(), list.begin(), list.end());
+    return ret;
+}
+
 void ViewerImpl::update_enabled_entities()
 {
     if (m_vertices.empty())
         return;
 
-    std::vector<uint32_t> enabled_segments;
-    std::vector<uint32_t> enabled_options;
 #ifdef ENABLE_OPENGL_ES
     const Interval range = get_drawn_vertices_range();
 #else
@@ -1384,35 +1408,46 @@ void ViewerImpl::update_enabled_entities()
     const Interval range = { 0, m_vertices.size() };
 #endif // ENABLE_OPENGL_ES
 
-    for (size_t i = range[0]; i < range[1]; ++i) {
-        const PathVertex& v = m_vertices[i];
+    const size_t range_size = range[1] > range[0] ? range[1] - range[0] : 0;
+    std::vector<std::vector<uint32_t>> block_segments(parallel_blocks_count(range_size));
+    std::vector<std::vector<uint32_t>> block_options(block_segments.size());
+    for_each_block(range_size, [&](size_t block, size_t first, size_t last) {
+        std::vector<uint32_t> segments;
+        std::vector<uint32_t> options;
+        for (size_t i = range[0] + first; i < range[0] + last; ++i) {
+            const PathVertex& v = m_vertices[i];
 
-        if (!m_valid_lines_bitset[i] && !v.is_option())
-            continue;
-        if (v.is_travel()) {
-            if (!m_settings.options_visibility[size_t(EOptionType::Travels)])
+            if (!m_valid_lines_bitset[i] && !v.is_option())
                 continue;
-        }
-        else if (v.is_wipe()) {
-            if (!m_settings.options_visibility[size_t(EOptionType::Wipes)])
+            if (v.is_travel()) {
+                if (!m_settings.options_visibility[size_t(EOptionType::Travels)])
+                    continue;
+            }
+            else if (v.is_wipe()) {
+                if (!m_settings.options_visibility[size_t(EOptionType::Wipes)])
+                    continue;
+            }
+            else if (v.is_option()) {
+                if (!m_settings.options_visibility[size_t(move_type_to_option(v.type))])
+                    continue;
+            }
+            else if (v.is_extrusion()) {
+                if (!m_settings.role_drawn(v.role))
+                    continue;
+            }
+            else
                 continue;
-        }
-        else if (v.is_option()) {
-            if (!m_settings.options_visibility[size_t(move_type_to_option(v.type))])
-                continue;
-        }
-        else if (v.is_extrusion()) {
-            if (!m_settings.role_drawn(v.role))
-                continue;
-        }
-        else
-            continue;
 
-        if (v.is_option())
-            enabled_options.push_back(static_cast<uint32_t>(i));
-        else
-            enabled_segments.push_back(static_cast<uint32_t>(i));
-    }
+            if (v.is_option())
+                options.push_back(static_cast<uint32_t>(i));
+            else
+                segments.push_back(static_cast<uint32_t>(i));
+        }
+        block_segments[block] = std::move(segments);
+        block_options[block] = std::move(options);
+    });
+    std::vector<uint32_t> enabled_segments = join(block_segments);
+    std::vector<uint32_t> enabled_options = join(block_options);
 
     // ORCA: so that each pass of render() draws only its own segments, in print order
 #ifdef ENABLE_OPENGL_ES
@@ -1447,9 +1482,6 @@ void ViewerImpl::update_enabled_entities()
     // of the previous list
     m_segment_culling.reset();
 
-    // their growth may have reserved up to twice their size
-    enabled_segments.shrink_to_fit();
-    enabled_options.shrink_to_fit();
     m_enabled_segments = std::move(enabled_segments);
     m_enabled_options = std::move(enabled_options);
     update_enabled_range();
@@ -1614,13 +1646,19 @@ void ViewerImpl::update_colors()
     // care of in the shaders, see set_layer_colors(). That is to avoid the need to recalculate
     // the "normal" color on every slider move.
     const bool had_translucent_colors = m_has_translucent_colors;
-    m_has_translucent_colors = false;
-    for (size_t i = 0; i < m_vertices.size(); ++i) {
-        const Color color = get_vertex_color(m_vertices[i]);
-        const uint8_t alpha = get_vertex_alpha(m_vertices[i]);
-        m_vertices_colors[i] = { color[0], color[1], color[2], alpha };
-        m_has_translucent_colors |= alpha < 255;
-    }
+    std::atomic<bool> has_translucent_colors = false;
+    for_each_block(m_vertices.size(), [this, &has_translucent_colors](size_t, size_t first, size_t last) {
+        bool translucent = false;
+        for (size_t i = first; i < last; ++i) {
+            const Color color = get_vertex_color(m_vertices[i]);
+            const uint8_t alpha = get_vertex_alpha(m_vertices[i]);
+            m_vertices_colors[i] = { color[0], color[1], color[2], alpha };
+            translucent |= alpha < 255;
+        }
+        if (translucent)
+            has_translucent_colors = true;
+    });
+    m_has_translucent_colors = has_translucent_colors;
 
     update_colors_texture();
     m_settings.update_colors = false;
@@ -1835,34 +1873,42 @@ std::vector<ColorPrint> ViewerImpl::get_color_prints(uint8_t extruder_id) const
     return (it == m_used_extruders.end()) ? std::vector<ColorPrint>() : it->second;
 }
 
+// the box around the positions of the vertices is_included returns true for
+template<class Fn> static AABox bounding_box_of(const std::vector<PathVertex>& vertices, const Fn& is_included)
+{
+    AABox ret = { Vec3{ FLT_MAX, FLT_MAX, FLT_MAX }, Vec3{ -FLT_MAX, -FLT_MAX, -FLT_MAX } };
+    auto merge = [](AABox& box, const Vec3& min, const Vec3& max) {
+        for (size_t j = 0; j < 3; ++j) {
+            box[0][j] = std::min(box[0][j], min[j]);
+            box[1][j] = std::max(box[1][j], max[j]);
+        }
+    };
+    std::vector<AABox> boxes(parallel_blocks_count(vertices.size()), ret);
+    for_each_block(vertices.size(), [&](size_t block, size_t first, size_t last) {
+        AABox box = boxes[block];
+        for (size_t i = first; i < last; ++i) {
+            if (is_included(vertices[i]))
+                merge(box, vertices[i].position, vertices[i].position);
+        }
+        boxes[block] = box;
+    });
+    for (const AABox& box : boxes)
+        merge(ret, box[0], box[1]);
+    return ret;
+}
+
 AABox ViewerImpl::get_bounding_box(const std::vector<EMoveType>& types) const
 {
-    Vec3 min = { FLT_MAX, FLT_MAX, FLT_MAX };
-    Vec3 max = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-    for (const PathVertex& v : m_vertices) {
-        if (std::find(types.begin(), types.end(), v.type) != types.end()) {
-            for (int j = 0; j < 3; ++j) {
-                min[j] = std::min(min[j], v.position[j]);
-                max[j] = std::max(max[j], v.position[j]);
-            }
-        }
-    }
-    return { min, max };
+    return bounding_box_of(m_vertices, [&types](const PathVertex& v) {
+        return std::find(types.begin(), types.end(), v.type) != types.end();
+    });
 }
 
 AABox ViewerImpl::get_extrusion_bounding_box(const std::vector<EGCodeExtrusionRole>& roles) const
 {
-    Vec3 min = { FLT_MAX, FLT_MAX, FLT_MAX };
-    Vec3 max = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-    for (const PathVertex& v : m_vertices) {
-        if (v.is_extrusion() && std::find(roles.begin(), roles.end(), v.role) != roles.end()) {
-            for (int j = 0; j < 3; ++j) {
-              min[j] = std::min(min[j], v.position[j]);
-              max[j] = std::max(max[j], v.position[j]);
-            }
-        }
-    }
-    return { min, max };
+    return bounding_box_of(m_vertices, [&roles](const PathVertex& v) {
+        return v.is_extrusion() && std::find(roles.begin(), roles.end(), v.role) != roles.end();
+    });
 }
 
 bool ViewerImpl::is_option_visible(EOptionType type) const
@@ -2433,31 +2479,54 @@ void ViewerImpl::update_color_ranges()
     m_layer_time_range[0].reset(); // ColorRange::EType::Linear
     m_layer_time_range[1].reset(); // ColorRange::EType::Logarithmic
 
-    for (size_t i = 0; i < m_vertices.size(); i++) {
-        const PathVertex& v = m_vertices[i];
-        if (v.is_extrusion()) {
-            m_height_range.update(round_to_bin(v.height));
-            if (!v.is_custom_gcode() || m_settings.extrusion_roles_visibility[size_t(EGCodeExtrusionRole::Custom)]) {
-                m_width_range.update(round_to_bin(v.width));
-                m_volumetric_rate_range.update(round_to_bin(v.volumetric_rate()));
-                m_actual_volumetric_rate_range.update(round_to_bin(v.actual_volumetric_rate()));
+    // ORCA: the ranges of the vertices of one block
+    struct Ranges
+    {
+        ColorRange height, width, volumetric_rate, actual_volumetric_rate, fan_speed, temperature, pressure_advance;
+        ColorRange speed, actual_speed, acceleration, jerk;
+    };
+    std::vector<Ranges> block_ranges(parallel_blocks_count(m_vertices.size()));
+    for_each_block(m_vertices.size(), [this, &block_ranges](size_t block, size_t first, size_t last) {
+        Ranges& ranges = block_ranges[block];
+        for (size_t i = first; i < last; i++) {
+            const PathVertex& v = m_vertices[i];
+            if (v.is_extrusion()) {
+                ranges.height.update(round_to_bin(v.height));
+                if (!v.is_custom_gcode() || m_settings.extrusion_roles_visibility[size_t(EGCodeExtrusionRole::Custom)]) {
+                    ranges.width.update(round_to_bin(v.width));
+                    ranges.volumetric_rate.update(round_to_bin(v.volumetric_rate()));
+                    ranges.actual_volumetric_rate.update(round_to_bin(v.actual_volumetric_rate()));
+                }
+                ranges.fan_speed.update(round_to_bin(v.fan_speed));
+                ranges.temperature.update(round_to_bin(v.temperature));
+                // ORCA: Add Pressure Advance visualization support
+                if (v.pressure_advance >= 0.0f)
+                    ranges.pressure_advance.update(v.pressure_advance);
             }
-            m_fan_speed_range.update(round_to_bin(v.fan_speed));
-            m_temperature_range.update(round_to_bin(v.temperature));
-            // ORCA: Add Pressure Advance visualization support
-            if (v.pressure_advance >= 0.0f)
-                m_pressure_advance_range.update(v.pressure_advance);
+            if ((v.is_travel() && m_settings.options_visibility[size_t(EOptionType::Travels)]) ||
+                (v.is_wipe() && m_settings.options_visibility[size_t(EOptionType::Wipes)]) ||
+                 v.is_extrusion()) {
+                ranges.speed.update(v.feedrate);
+                ranges.actual_speed.update(v.actual_feedrate);
+                // ORCA: Add Acceleration visualization support
+                ranges.acceleration.update(v.acceleration);
+                // ORCA: Add Jerk visualization support
+                ranges.jerk.update(v.jerk);
+            }
         }
-        if ((v.is_travel() && m_settings.options_visibility[size_t(EOptionType::Travels)]) ||
-            (v.is_wipe() && m_settings.options_visibility[size_t(EOptionType::Wipes)]) ||
-             v.is_extrusion()) {
-            m_speed_range.update(v.feedrate);
-            m_actual_speed_range.update(v.actual_feedrate);
-            // ORCA: Add Acceleration visualization support
-            m_acceleration_range.update(v.acceleration);
-            // ORCA: Add Jerk visualization support
-            m_jerk_range.update(v.jerk);
-        }
+    });
+    for (const Ranges& ranges : block_ranges) {
+        m_height_range.merge(ranges.height);
+        m_width_range.merge(ranges.width);
+        m_volumetric_rate_range.merge(ranges.volumetric_rate);
+        m_actual_volumetric_rate_range.merge(ranges.actual_volumetric_rate);
+        m_fan_speed_range.merge(ranges.fan_speed);
+        m_temperature_range.merge(ranges.temperature);
+        m_pressure_advance_range.merge(ranges.pressure_advance);
+        m_speed_range.merge(ranges.speed);
+        m_actual_speed_range.merge(ranges.actual_speed);
+        m_acceleration_range.merge(ranges.acceleration);
+        m_jerk_range.merge(ranges.jerk);
     }
 
     const std::vector<float> times = m_layers.get_times(m_settings.time_mode);

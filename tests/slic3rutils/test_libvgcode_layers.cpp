@@ -250,6 +250,37 @@ TEST_CASE("An object with no sparse infill anywhere is closed by its solid infil
     CHECK(result[1] == 3);
 }
 
+// The moves are tallied in blocks. A block may begin far up the print and in the middle of a layer.
+TEST_CASE("Merged tallies of closed layers read as one tally of all the moves", "[Libvgcode]")
+{
+    using libvgcode::LayersClosedByInfill;
+    const std::vector<EGCodeExtrusionRole> infill = { EGCodeExtrusionRole::SolidInfill, EGCodeExtrusionRole::SolidInfill,
+        EGCodeExtrusionRole::InternalInfill, EGCodeExtrusionRole::InternalInfill, EGCodeExtrusionRole::SolidInfill };
+    // the first move of each block, of 10 moves: the walls and then the infill of each layer
+    const std::vector<size_t> first_moves = { 0, 3, 7, 10 };
+    const bool upwards = GENERATE(true, false);
+    CAPTURE(upwards);
+
+    LayersClosedByInfill expected;
+    std::vector<LayersClosedByInfill> blocks(first_moves.size() - 1);
+    for (size_t block = 0; block < blocks.size(); ++block) {
+        for (size_t move = first_moves[block]; move < first_moves[block + 1]; ++move) {
+            const size_t layer = move / 2;
+            const EGCodeExtrusionRole role = move % 2 == 0 ? EGCodeExtrusionRole::ExternalPerimeter : infill[layer];
+            expected.add(static_cast<uint32_t>(layer), 7, role, EMoveType::Extrude);
+            blocks[block].add(static_cast<uint32_t>(layer), 7, role, EMoveType::Extrude);
+        }
+    }
+    LayersClosedByInfill merged;
+    for (size_t i = 0; i < blocks.size(); ++i)
+        merged.merge(blocks[upwards ? i : blocks.size() - 1 - i]);
+
+    CHECK(expected.finish(5) == std::vector<uint8_t>{ 2, 2, 3, 3, 1 });
+    CHECK(merged.finish(5) == expected.finish(5));
+    // the last block alone begins at layer 3
+    CHECK(blocks.back().finish(5) == std::vector<uint8_t>{ 0, 0, 0, 3, 1 });
+}
+
 TEST_CASE("A tally with no labelled object yields no closed-layer list", "[Libvgcode]")
 {
     using libvgcode::LayersClosedByInfill;

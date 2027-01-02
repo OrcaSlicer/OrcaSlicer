@@ -386,16 +386,28 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // use this visitor so their vertex counts and color boundaries agree.
         template<class Visitor> void for_each_preview_move(Visitor &&visitor) const
         {
-            if (moves.empty())
+            for_each_preview_move(1, moves.size(), visitor);
+        }
+        // The same for the moves from first_move, at least 1, up to end_move alone, so that several threads can share the moves.
+        template<class Visitor> void for_each_preview_move(size_t first_move, size_t end_move, Visitor &&visitor) const
+        {
+            if (first_move >= end_move)
                 return;
             if (overhang_line_profiles.empty()) {
-                for (size_t i = 1; i < moves.size(); ++i)
+                for (size_t i = first_move; i < end_move; ++i)
                     visitor(moves[i - 1], moves[i], i == 1);
                 return;
             }
             MoveVertex previous = moves.front();
             bool first = true;
-            for (size_t i = 1; i < moves.size(); ++i) {
+            // The move before the range is split too, for what the range's first move follows.
+            for (size_t i = std::max<size_t>(first_move, 2) - 1; i < end_move; ++i) {
+                const auto visit = [&](const MoveVertex &current) {
+                    if (i >= first_move)
+                        visitor(previous, current, first);
+                    previous = current;
+                    first = false;
+                };
                 const MoveVertex &source = moves[i];
                 if (source.type == EMoveType::Extrude && source.overhang_profile_id > 0 &&
                     source.overhang_profile_id <= overhang_line_profiles.size()) {
@@ -419,9 +431,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                                 current.delta_extruder *= fraction - last_fraction;
                                 for (float &time : current.time)
                                     time *= fraction - last_fraction;
-                                visitor(previous, current, first);
-                                previous = current;
-                                first = false;
+                                visit(current);
                                 last_fraction = fraction;
                             };
                             const size_t count = overhang_cells(profile.runs);
@@ -434,9 +444,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                         }
                     }
                 }
-                visitor(previous, source, first);
-                previous = source;
-                first = false;
+                visit(source);
             }
         }
         ObjectMass plate_mass;

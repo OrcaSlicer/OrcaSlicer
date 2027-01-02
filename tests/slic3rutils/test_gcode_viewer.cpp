@@ -1,5 +1,6 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -8,6 +9,7 @@
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libvgcode/include/GCodeInputData.hpp"
+#include "libvgcode/include/ParallelBlocks.hpp"
 #include "libvgcode/include/PathVertex.hpp"
 #include "libvgcode/include/Types.hpp"
 #include "libvgcode/include/Viewer.hpp"
@@ -460,6 +462,66 @@ TEST_CASE("A line overhang profile becomes one preview piece per run", "[GCodeVi
         moves_time += move.time[0];
     REQUIRE(moves_time > 0.0);
     CHECK_THAT(preview_time, WithinRel(moves_time, 1e-5));
+}
+
+// The moves are converted in blocks, several at a time. The vertices are those of one walk over all the moves: no layer,
+// path start or piece of a split line is lost or repeated where a block ends.
+TEST_CASE("Preview vertices do not depend on the blocks the moves are converted in", "[GCodeViewer][Regression]")
+{
+    using Slic3r::GCodeProcessorResult;
+    using Move = GCodeProcessorResult::MoveVertex;
+    static constexpr size_t block = libvgcode::PARALLEL_BLOCK_SIZE;
+    // Whether the lines have profiles, and the move the layers begin at: on a block's first move, before and after it.
+    const bool   profiles    = GENERATE(false, true);
+    const size_t layer_start = GENERATE(block - 1, block, block + 1);
+    CAPTURE(profiles, layer_start);
+
+    GCodeProcessorResult result;
+    result.has_overhang_metadata = true;
+    for (size_t i = 0; i < 2 * block + 100; ++i) {
+        Move move;
+        move.type                = Slic3r::EMoveType::Extrude;
+        move.extrusion_role      = Slic3r::erPerimeter;
+        move.gcode_id            = static_cast<unsigned int>(i);
+        move.position            = Slic3r::Vec3f(float(i % 1000), float(i / 1000), 0.2f);
+        move.overhang_percentage = i % 7 == 0 ? 50.0f : 0.0f;
+        // ids with gaps, which the preview closes
+        move.layer_id = i < layer_start ? 1 : i < layer_start + block ? 3 : 4;
+        if (profiles && i > 0 && i % 1000 != 0) {
+            // supported over its first half, bridging over the other one
+            result.overhang_line_profiles.push_back({result.moves.back().position, move.position, {{1, 0.0f}, {2, 100.0f}}});
+            move.overhang_profile_id = static_cast<unsigned int>(result.overhang_line_profiles.size());
+        }
+        result.moves.push_back(move);
+    }
+
+    struct Vertex
+    {
+        libvgcode::Vec3 position;
+        uint32_t        gcode_id;
+        uint32_t        layer_id;
+        float           percentage;
+        bool operator==(const Vertex &other) const
+        {
+            return position == other.position && gcode_id == other.gcode_id && layer_id == other.layer_id && percentage == other.percentage;
+        }
+    };
+    std::vector<Vertex> expected;
+    result.for_each_preview_move([&](const Move &prev, const Move &curr, bool first) {
+        const uint32_t layer_id = curr.layer_id == 1 ? 0 : curr.layer_id - 2;
+        if (first || prev.overhang_percentage != curr.overhang_percentage)
+            expected.push_back({libvgcode::convert(prev.position), curr.gcode_id, layer_id, curr.overhang_percentage});
+        expected.push_back({libvgcode::convert(curr.position), curr.gcode_id, layer_id, curr.overhang_percentage});
+    });
+
+    const std::vector<libvgcode::PathVertex> vertices = preview_vertices(result);
+    REQUIRE(vertices.size() == expected.size());
+    size_t different = 0;
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        const libvgcode::PathVertex &v = vertices[i];
+        different += Vertex{v.position, v.gcode_id, v.layer_id, v.overhang_percentage} == expected[i] ? 0 : 1;
+    }
+    CHECK(different == 0);
 }
 
 // Lines the G-code does not measure, such as supports, reach the preview without a value, which the Overhang view

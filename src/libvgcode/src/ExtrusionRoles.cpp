@@ -4,41 +4,25 @@
 ///|/
 #include "ExtrusionRoles.hpp"
 #include "../include/Types.hpp"
-#include <array>
-#include <utility>
 #include <cstddef>
 #include <vector>
 
 namespace libvgcode {
 
-void ExtrusionRoles::add(EGCodeExtrusionRole role, const std::array<float, TIME_MODES_COUNT>& times)
-{
-    auto role_it = m_items.find(role);
-    if (role_it == m_items.end())
-        role_it = m_items.insert(std::make_pair(role, Item())).first;
-
-    for (std::size_t i = 0; i < TIME_MODES_COUNT; ++i) {
-        role_it->second.times[i] += times[i];
-    }
-}
-
 std::vector<EGCodeExtrusionRole> ExtrusionRoles::get_roles() const
 {
     std::vector<EGCodeExtrusionRole> ret;
-    ret.reserve(m_items.size());
-    for (const auto& [role, item] : m_items) {
-        ret.emplace_back(role);
+    for (std::size_t i = 0; i < m_items.size(); ++i) {
+        if (m_items[i].used)
+            ret.emplace_back(static_cast<EGCodeExtrusionRole>(i));
     }
     return ret;
 }
 
 float ExtrusionRoles::get_time(EGCodeExtrusionRole role, ETimeMode mode) const
 {
-    const auto role_it = m_items.find(role);
-    if (role_it == m_items.end())
-        return 0.0f;
-
-    return (mode < ETimeMode::COUNT) ? role_it->second.times[static_cast<std::size_t>(mode)] : 0.0f;
+    return (role < EGCodeExtrusionRole::COUNT && mode < ETimeMode::COUNT) ?
+        m_items[static_cast<std::size_t>(role)].times[static_cast<std::size_t>(mode)] : 0.0f;
 }
 
 } // namespace libvgcode

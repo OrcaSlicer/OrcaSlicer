@@ -37,6 +37,15 @@ template<void (ColorRange::*Update)(float)> struct RangeUpdater
 };
 template struct RangeUpdater<&ColorRange::update>;
 
+// The same for ColorRange::merge().
+void merge_range(ColorRange &range, const ColorRange &other);
+
+template<void (ColorRange::*Merge)(const ColorRange &)> struct RangeMerger
+{
+    friend void merge_range(ColorRange &range, const ColorRange &other) { (range.*Merge)(other); }
+};
+template struct RangeMerger<&ColorRange::merge>;
+
 // A range of the given type and palette over `values`, all distinct, as ViewerImpl builds it from the G-code.
 ColorRange range_of(EColorRangeType type, std::initializer_list<float> values,
                     const Palette &palette = libvgcode::DEFAULT_RANGES_COLORS)
@@ -56,6 +65,31 @@ void check_color(const Color &actual, const Color &expected)
 }
 
 } // namespace
+
+// The vertices are split into blocks with a range each. Merged, they give the bounds and the legend stops of one range
+// over all the values: one stop for a single value, two for two, and the palette's for more.
+TEST_CASE("Merged colour ranges read as one range over all their values", "[Libvgcode]")
+{
+    const std::vector<std::vector<float>> values = {{}, {1.0f}, {3.0f}, {1.0f, 3.0f}, {2.0f}, {1.0f, 2.0f, 3.0f}, {0.0f, 4.0f}};
+    const auto fill = [](ColorRange &range, const std::vector<float> &with) {
+        for (const float value : with)
+            update_range(range, value);
+    };
+    for (size_t a = 0; a < values.size(); ++a)
+        for (size_t b = 0; b < values.size(); ++b) {
+            CAPTURE(a, b);
+            ColorRange expected, merged, other;
+            fill(expected, values[a]);
+            fill(expected, values[b]);
+            fill(merged, values[a]);
+            fill(other, values[b]);
+            merge_range(merged, other);
+            CHECK(merged.get_range() == expected.get_range());
+            // without values the stops are not numbers, which never compare equal
+            if (!values[a].empty() || !values[b].empty())
+                CHECK(merged.get_values() == expected.get_values());
+        }
+}
 
 // LogarithmicWithZero grades by log(1 + x), so a range from zero, which a plain logarithm cannot take, still gives
 // small values more colours. Its legend stops and its colours agree: stop i of n reads (1 + top)^(i / n) - 1 and takes
