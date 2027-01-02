@@ -743,6 +743,10 @@ PlateNameEditDialog::~PlateNameEditDialog() {}
 
 void PlateNameEditDialog::on_dpi_changed(const wxRect &suggested_rect)
 {
+    rescale_controls(this); // ORCA the text input
+
+    Fit();
+    Refresh();
 }
 
 
