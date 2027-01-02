@@ -19506,6 +19506,32 @@ void Plater::apply_cut_object_to_model(size_t obj_idx, const ModelObjectPtrs& ne
     // w.wait_for_idle();
 }
 
+// BBS: merge the selected volumes of one object into a single volume, in place.
+void Plater::merge(size_t obj_idx, std::vector<int>& vol_indeces)
+{
+    wxCHECK_RET(obj_idx < p->model.objects.size(), "obj_idx out of bounds");
+    auto* object = p->model.objects[obj_idx];
+
+    Plater::TakeSnapshot snapshot(this, _u8L("Merge"));
+
+    wxBusyCursor wait;
+
+    const auto new_objects = object->merge_volumes(vol_indeces);
+    if (new_objects.empty())
+        return;
+
+    // merge_volumes() puts the merged volume first. load_model_objects() sorts the volumes, so sort
+    // them here already: its stable sort then keeps the order, and the index found here stays valid.
+    ModelObject* new_object = new_objects.front();
+    const ModelVolume* merged_volume = new_object->volumes.front();
+    new_object->sort_volumes(true);
+    const auto merged_idx = std::find(new_object->volumes.begin(), new_object->volumes.end(), merged_volume) - new_object->volumes.begin();
+
+    remove(obj_idx);
+    const size_t loaded_idx = p->load_model_objects(new_objects).front();
+    p->get_selection().add_volume((unsigned int)loaded_idx, (unsigned int)merged_idx, 0, true);
+}
+
 void Plater::export_gcode(bool prefer_removable)
 {
     if (p->model.objects.empty())

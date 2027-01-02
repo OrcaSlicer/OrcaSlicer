@@ -846,3 +846,152 @@ TEST_CASE("An object's small perimeter speeds in percent are taken of its own wa
                                  new ConfigOptionFloatsOrPercentsNullable{ FloatOrPercent(200., true) });
     CHECK_THAT(Model::findMaxSpeed(object), Catch::Matchers::WithinAbs(80., 1e-9));
 }
+
+TEST_CASE("Merging selected volumes yields one part and keeps the rest", "[Model]")
+{
+    Model model;
+    ModelObject* object = model.add_object();
+    // Raw coordinates ([0,10] cubes): the default add_volume re-centers the
+    // geometry, which would obscure the baked-in volume offsets checked below.
+    object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    ModelVolume* second = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    second->set_offset(Vec3d(20., 0., 0.)); // second cube spans [20,30] in X
+    object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false); // stays out of the merge
+
+    const size_t faces_first  = object->volumes[0]->mesh().its.indices.size();
+    const size_t faces_second = object->volumes[1]->mesh().its.indices.size();
+
+    std::vector<int> vol_indeces = {0, 1};
+    const ModelObjectPtrs merged = object->merge_volumes(vol_indeces);
+
+    REQUIRE(merged.size() == 1);
+    REQUIRE(merged.front()->volumes.size() == 2);
+
+    const ModelVolume* vol = merged.front()->volumes.front();
+    CHECK(vol->name == "Merged Parts");
+    CHECK(vol->mesh().its.indices.size() == faces_first + faces_second);
+
+    // The second cube's +20 X offset is baked into the merged vertices, so the
+    // merged part spans both cubes. add_volume re-centers the mesh and puts the
+    // shift on the volume transform, so measure the transformed box.
+    const BoundingBoxf3 bb = vol->mesh().transformed_bounding_box(vol->get_matrix());
+    CHECK_THAT(bb.min.x(), Catch::Matchers::WithinAbs(0., 1e-6));
+    CHECK_THAT(bb.max.x(), Catch::Matchers::WithinAbs(30., 1e-6));
+
+    // The volume left out of the merge is carried over untouched.
+    CHECK(merged.front()->volumes[1]->mesh().its.indices.size() == faces_first);
+}
+
+TEST_CASE("Merging keeps the part type", "[Model]")
+{
+    Model model;
+    ModelObject* object = model.add_object();
+    object->add_volume(make_cube(10, 10, 10), ModelVolumeType::NEGATIVE_VOLUME, false);
+    ModelVolume* second = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::NEGATIVE_VOLUME, false);
+    second->set_offset(Vec3d(20., 0., 0.));
+    object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+
+    std::vector<int> vol_indeces = {0, 1};
+    const ModelObjectPtrs merged = object->merge_volumes(vol_indeces);
+
+    REQUIRE(merged.size() == 1);
+    // Defaulting to MODEL_PART here would print geometry that was meant to be
+    // subtracted.
+    CHECK(merged.front()->volumes.front()->type() == ModelVolumeType::NEGATIVE_VOLUME);
+}
+
+// Plater::merge sorts the merged object to find the merged part, then loads it, which sorts it again.
+TEST_CASE("A merged part keeps its index when the sorted object is sorted again", "[Model]")
+{
+    // A painted modifier sorts with the modifiers and precise seam volumes by strength, not by the order of their types.
+    const ModelVolumeType type = GENERATE(ModelVolumeType::NEGATIVE_VOLUME, ModelVolumeType::SUPPORT_BLOCKER,
+                                          ModelVolumeType::PRECISE_SEAM_RIGHT);
+    CAPTURE(int(type));
+    Model model;
+    ModelObject* object = model.add_object();
+    object->add_volume(make_cube(10, 10, 10), type, false);
+    object->add_volume(make_cube(10, 10, 10), type, false);
+    object->add_volume(make_cube(10, 10, 10), ModelVolumeType::PRECISE_SEAM_CENTER, false);
+    const ModelVolume* part = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    object->add_painted_modifier(*part);
+
+    std::vector<int> vol_indeces = {0, 1};
+    Model owner;
+    owner.objects = object->merge_volumes(vol_indeces);
+    REQUIRE(owner.objects.size() == 1);
+
+    ModelObject* result = owner.objects.front();
+    const ModelVolume* merged_volume = result->volumes.front();
+    REQUIRE(merged_volume->name == "Merged Parts");
+    result->sort_volumes(true);
+    CHECK(result->volumes.front() != merged_volume); // the model part comes first
+    const ModelVolumePtrs sorted = result->volumes;
+    result->sort_volumes(true);
+    CHECK(result->volumes == sorted);
+}
+
+TEST_CASE("Merging parts moves their painted modifiers to the merged part", "[Model]")
+{
+    Model model;
+    ModelObject* object = model.add_object();
+    ModelVolume* first  = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    ModelVolume* second = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    ModelVolume* other  = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    ModelVolume* on_second = object->add_painted_modifier(*second);
+    ModelVolume* on_other  = object->add_painted_modifier(*other);
+    on_second->painted_modifier_facets.set_triangle_from_string(3, "4");
+    on_other->painted_modifier_facets.set_triangle_from_string(5, "4");
+    // Moved after it was painted: its painted modifier only follows at the next sync.
+    second->set_offset(Vec3d(20., 0., 0.));
+    const int faces_first = int(first->mesh().its.indices.size());
+
+    std::vector<int> vol_indeces = {0, 1};
+    Model owner;
+    owner.objects = object->merge_volumes(vol_indeces);
+    REQUIRE(owner.objects.size() == 1);
+
+    const ModelObject* result = owner.objects.front();
+    REQUIRE(result->volumes.size() == 4);
+    const ModelVolume* merged_volume = result->volumes[0];
+    const ModelVolume* moved         = result->volumes[2];
+    REQUIRE(moved->is_painted_modifier());
+    CHECK(result->painted_modifier_host(*moved) == merged_volume);
+    CHECK(moved->mesh_ptr() == merged_volume->mesh_ptr());
+    CHECK(moved->get_matrix().isApprox(merged_volume->get_matrix()));
+    CHECK(moved->painted_modifier_facets.get_triangle_as_string(faces_first + 3) == "4");
+    CHECK(moved->painted_modifier_facets.get_triangle_as_string(3).empty());
+
+    // The painted modifier of the part left out of the merge stays as it was.
+    const ModelVolume* untouched = result->volumes[3];
+    CHECK(result->painted_modifier_host(*untouched) == result->volumes[1]);
+    CHECK(untouched->painted_modifier_facets.get_triangle_as_string(5) == "4");
+}
+
+TEST_CASE("Painting survives merging volumes", "[Model]")
+{
+    Model model;
+    ModelObject* object = model.add_object();
+    ModelVolume* first  = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    ModelVolume* second = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    second->set_offset(Vec3d(20., 0., 0.));
+
+    const int faces_first = (int)first->mesh().its.indices.size();
+
+    // Leaf states as serialized by TriangleSelector: "4" = first filament/state,
+    // "8" = second. its_merge appends faces in order, so the second volume's
+    // paint must reappear at its face index offset by the first volume's count.
+    first->mmu_segmentation_facets.set_triangle_from_string(2, "4");
+    second->mmu_segmentation_facets.set_triangle_from_string(0, "8");
+    second->seam_facets.set_triangle_from_string(1, "4");
+
+    std::vector<int> vol_indeces = {0, 1};
+    const ModelObjectPtrs merged = object->merge_volumes(vol_indeces);
+    REQUIRE(merged.size() == 1);
+    const ModelVolume* vol = merged.front()->volumes.front();
+
+    CHECK(vol->mmu_segmentation_facets.get_triangle_as_string(2) == "4");
+    CHECK(vol->mmu_segmentation_facets.get_triangle_as_string(faces_first + 0) == "8");
+    CHECK(vol->seam_facets.get_triangle_as_string(faces_first + 1) == "4");
+    // A face that was never painted stays unpainted.
+    CHECK(vol->mmu_segmentation_facets.get_triangle_as_string(3).empty());
+}

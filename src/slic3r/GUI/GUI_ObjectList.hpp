@@ -404,7 +404,7 @@ public:
     // ones, into one object of parts added last, as Assemble does: the rows are selected first, and each instance of
     // them becomes an object of its own. Without it, merges the selected object's parts into one.
     void                merge(bool to_multipart_object, const wxDataViewItemArray& items = {});
-    // void                merge_volumes(); // BBS: merge parts to single part
+    void                merge_volumes(); // BBS: merge parts to single part
     void                layers_editing();
 
     void                boolean();    // BBS: Boolean Operation of parts
