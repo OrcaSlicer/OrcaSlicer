@@ -3604,9 +3604,8 @@ ExportConfigsDialog::~ExportConfigsDialog()
 void ExportConfigsDialog::on_dpi_changed(const wxRect &suggested_rect) {
     rescale_controls(this);
 
-    Layout();
-    Fit();
-    Refresh();
+    // ORCA size the preset list for the new scale and screen as well. Also lays out and fits the dialog
+    update_dialog_size(this, m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
 }
 
 void ExportConfigsDialog::update_include_bed_assets_enabled()
@@ -4465,9 +4464,8 @@ EditFilamentPresetDialog::~EditFilamentPresetDialog() {}
 void EditFilamentPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
     rescale_controls(this);
 
-    Layout();
-    Fit();
-    Refresh();
+    // ORCA size the preset tree for the new scale and screen as well. Also lays out and fits the dialog
+    update_dialog_size(this, m_preset_tree_window, FromDIP(wxSize(1000, 400)));
 }
 
 bool EditFilamentPresetDialog::get_same_filament_id_presets(std::string filament_id)
