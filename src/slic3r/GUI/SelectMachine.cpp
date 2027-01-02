@@ -214,6 +214,9 @@ void                SelectMachineDialog::init_machine_bed_types()
                                    "pc", "pe", "pei", "pte", "suprtack"};
     }
 }
+// app config key, stored in the section of the printer model like the other print options
+static const std::string TIMELAPSE_STORAGE_CONFIG_KEY = "timelapse_storage";
+
 SelectMachineDialog::SelectMachineDialog(Plater *plater)
     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Send print job"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
     , m_plater(plater), m_export_3mf_cancel(false)
@@ -2967,6 +2970,9 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     MachineObject* obj_ = dev->get_selected_machine();
     if (!obj_) return;
 
+    // the external storage may have been plugged or unplugged since the dialog was opened
+    sync_timelapse_storage(obj_);
+
     std::vector<ConfirmBeforeSendInfo> confirm_text;
 
     // check more than one using in same external spool
@@ -3333,14 +3339,11 @@ void SelectMachineDialog::update_option_opts(MachineObject *obj)
     m_checkbox_list["timelapse"]->Show();
     if (obj->is_support_internal_timelapse) {
         m_timelapse_folder_btn->Show();
-        if (m_timelapse_storage.empty()) {
-            m_timelapse_storage = "internal";
-        }
         update_timelapse_folder_btn_icon();
     } else {
         m_timelapse_folder_btn->Hide();
-        m_timelapse_storage.clear();
     }
+    sync_timelapse_storage(obj);
 
     /*bed_leveling*/
     if (obj->is_support_bed_leveling == 2) {
@@ -3510,6 +3513,21 @@ void SelectMachineDialog::Enable_Auto_Refill(bool enable)
     m_ams_backup_tip->Refresh();
 }
 
+void SelectMachineDialog::sync_timelapse_storage(MachineObject* obj)
+{
+    if (!obj || !obj->is_support_internal_timelapse) {
+        m_timelapse_storage.clear();
+        return;
+    }
+
+    // Fall back to internal while the external storage is unavailable, but keep the saved choice,
+    // so that it applies again once the external storage is back.
+    AppConfig* config          = wxGetApp().app_config;
+    const bool prefer_external = config && config->get(obj->printer_type, TIMELAPSE_STORAGE_CONFIG_KEY) == "external";
+    const bool has_sdcard      = obj->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_NORMAL;
+    m_timelapse_storage        = (prefer_external && has_sdcard) ? "external" : "internal";
+}
+
 void SelectMachineDialog::update_timelapse_folder_btn_icon()
 {
     if (!m_timelapse_folder_btn) return;
@@ -3549,9 +3567,7 @@ void SelectMachineDialog::show_timelapse_folder_popup()
     DeviceManager* dev_popup = wxGetApp().getDeviceManager();
     MachineObject* obj_popup = dev_popup ? dev_popup->get_selected_machine() : nullptr;
     bool has_sdcard = obj_popup && obj_popup->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_NORMAL;
-    // if external was previously selected but sdcard is now absent, fall back to internal
-    if (!has_sdcard && m_timelapse_storage == "external")
-        m_timelapse_storage = "internal";
+    sync_timelapse_storage(obj_popup);
 
     // Reuse the themed RadioBox widget (radio_on / radio_off bitmaps) instead of the
     // native wxRadioButton: the selected state shows a clear filled dot with good
@@ -3572,7 +3588,12 @@ void SelectMachineDialog::show_timelapse_folder_popup()
                 if (m_timelapse_storage_popup) m_timelapse_storage_popup->Dismiss();
                 DeviceManager* dev = wxGetApp().getDeviceManager();
                 MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
-                if (obj) check_timelapse_storage_warning(obj);
+                if (obj) {
+                    // remember the choice for this printer model
+                    if (AppConfig* config = wxGetApp().app_config)
+                        config->set(obj->printer_type, TIMELAPSE_STORAGE_CONFIG_KEY, val);
+                    check_timelapse_storage_warning(obj);
+                }
             };
             radio->Bind(wxEVT_LEFT_DOWN, on_select);
             text->Bind(wxEVT_LEFT_DOWN, on_select);
