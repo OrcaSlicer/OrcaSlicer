@@ -216,6 +216,7 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     }
 
     wipe_tower.set_used_filament_ids(std::vector<int>(used_filament_ids.begin(), used_filament_ids.end()));
+    wipe_tower.set_tool_layer_heights(config, print.default_object_config().layer_height.value, data.tool_ordering.all_extruders());
 
     std::vector<int> categories;
     for (size_t i = 0; i < config.filament_adhesiveness_category.values.size(); ++i) {
@@ -298,7 +299,7 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
 
     // Set the extruder & material properties at the wipe tower object.
     for (size_t i = 0; i < number_of_extruders; ++i)
-        wipe_tower.set_extruder(i, config);
+        wipe_tower.set_extruder(i, config, print.default_object_config().layer_height.value);
 
     data.priming = Slic3r::make_unique<std::vector<WipeTower::ToolChangeResult>>(
         wipe_tower.prime((float)print.skirt_first_layer_height(), data.tool_ordering.all_extruders(), false));
@@ -316,7 +317,9 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
             for (const auto extruder_id : layer_tools.extruders) {
                 if ((first_layer && extruder_id == data.tool_ordering.all_extruders().back()) || extruder_id !=
                     current_extruder_id) {
-                    float volume_to_wipe = config.prime_volume;
+                    const bool foundation = std::find(layer_tools.foundation_tools.begin(), layer_tools.foundation_tools.end(),
+                                                      extruder_id) != layer_tools.foundation_tools.end();
+                    float volume_to_wipe = foundation ? 0.f : config.prime_volume.value;
                     if (purges_flush_volumes(config)) {
                         volume_to_wipe = wipe_volumes[current_extruder_id][extruder_id]; // total volume to wipe after this toolchange
                         volume_to_wipe *= config.flush_multiplier.get_at(0);
@@ -356,8 +359,9 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
 
     // Unload the current filament over the purge tower.
     coordf_t layer_height = print.objects().front()->config().layer_height.value;
+    const bool independent_columns = wipe_tower.has_independent_tool_layers();
     bool generate_final_purge = true;
-    if (data.tool_ordering.back().wipe_tower_partitions > 0) {
+    if (!independent_columns && data.tool_ordering.back().wipe_tower_partitions > 0) {
         // The wipe tower goes up to the last layer of the print.
         if (wipe_tower.layer_finished()) {
             // The wipe tower is printed to the top of the print and it has no space left for the final extruder purge.
@@ -367,7 +371,7 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
         } else {
             // There is yet enough space at this layer of the wipe tower for the final purge.
         }
-    } else if (config.single_extruder_multi_material) {
+    } else if (!independent_columns && config.single_extruder_multi_material) {
         // The tower stops below the last print layer, but a single-extruder MMU still has to unload the last
         // filament. Unload at the object's top layer so the nozzle doesn't descend into the part on its way
         // to the tower.

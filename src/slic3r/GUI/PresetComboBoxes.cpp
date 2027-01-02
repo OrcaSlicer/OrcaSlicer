@@ -58,6 +58,7 @@
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
+#include "PartPlate.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
 #include "format.hpp"
@@ -1247,6 +1248,17 @@ wxString PlaterPresetComboBox::get_preset_name(const Preset& preset)
     return from_u8(preset.label(false));
 }
 
+static const Preset *filament_slot_printer(const PresetBundle &bundle, int slot)
+{
+    Plater *plater = wxGetApp().plater();
+    if (!plater)
+        return bundle.filament_printer_for_slot(slot);
+    auto &plates = plater->get_partplate_list();
+    const int index = plates.get_curr_plate_index();
+    PartPlate *plate = index >= 0 && index < plates.get_plate_count() ? plates.get_plate(index) : nullptr;
+    return bundle.filament_printer_for_slot(slot, plate ? plate->config() : nullptr);
+}
+
 // Only the compatible presets are shown.
 // If an incompatible preset is selected, it is shown as well.
 void PlaterPresetComboBox::update()
@@ -1285,9 +1297,10 @@ void PlaterPresetComboBox::update()
 
     bool has_selection = m_collection->get_selected_idx() != size_t(-1);
     const Preset* selected_preset = m_type == Preset::TYPE_FILAMENT ? selected_filament_preset : has_selection ? &m_collection->get_selected_preset() : nullptr;
+    const Preset* slot_printer = m_type == Preset::TYPE_FILAMENT ? filament_slot_printer(*m_preset_bundle, m_filament_idx) : nullptr;
     // Show wide icons if the currently selected preset is not compatible with the current printer,
     // and draw a red flag in front of the selected preset.
-    bool wide_icons = selected_preset && !selected_preset->is_compatible;
+    bool wide_icons = selected_preset && !m_preset_bundle->is_filament_compatible_for_slot(*selected_preset, slot_printer);
 
     std::map<wxString, wxBitmap*> nonsys_presets;
     //BBS: add project embedded presets logic
@@ -1309,6 +1322,12 @@ void PlaterPresetComboBox::update()
     wxString selected_bundle_preset;
     wxString tooltip;
     const std::deque<Preset>& presets = m_collection->get_presets();
+    std::unordered_set<std::string> installed_filament_ids;
+    if (slot_printer) {
+        for (const Preset& preset : presets)
+            if (preset.is_visible && !preset.filament_id.empty())
+                installed_filament_ids.insert(preset.filament_id);
+    }
 
     //BBS:  move system to the end
     /*if (!presets.front().is_visible)
@@ -1323,7 +1342,8 @@ void PlaterPresetComboBox::update()
                             m_type == Preset::TYPE_PRINTER && m_preset_bundle->physical_printers.has_selection() ? false :
                             i == m_collection->get_selected_idx();
 
-        if (!is_selected && !preset.is_visible)
+        const bool installed_size_variant = slot_printer && preset.is_system && installed_filament_ids.count(preset.filament_id);
+        if (!is_selected && !preset.is_visible && !installed_size_variant)
         {
             continue;
         }
@@ -1333,6 +1353,9 @@ void PlaterPresetComboBox::update()
             selected_preset.is_visible = true;
         }
 
+        const bool is_compatible = m_preset_bundle->is_filament_compatible_for_slot(preset, slot_printer);
+        if (!preset.is_visible && !is_compatible)
+            continue;
         bool single_bar = false;
         wxString name = from_u8(preset.name);
         preset_aliases[name] = get_preset_name(preset).utf8_string(); // ORCA
@@ -1362,9 +1385,9 @@ void PlaterPresetComboBox::update()
 #endif
             // ORCA allow caching vendor and type values for all presets instead just system ones
             // if (preset.is_system) { 
-                if (!preset.is_compatible && preset_filament_vendors.count(name) > 0)
+                if (!is_compatible && preset_filament_vendors.count(name) > 0)
                     continue;
-                else if (preset.is_compatible && preset_filament_vendors.count(name) > 0)
+                else if (is_compatible && preset_filament_vendors.count(name) > 0)
                     uncompatible_presets.erase(name);
                 preset_filament_vendors[name] = preset.config.option<ConfigOptionStrings>("filament_vendor")->values.at(0);
                 if (preset_filament_vendors[name] == "Bambu Lab")
@@ -1377,7 +1400,7 @@ void PlaterPresetComboBox::update()
 
         preset_descriptions.emplace(name, from_u8(preset.description));
 
-        if (!preset.is_compatible) {
+        if (!is_compatible) {
             if (boost::ends_with(name, " template"))
                 continue;
             uncompatible_presets.emplace(name, bmp);
@@ -1810,6 +1833,8 @@ void TabPresetComboBox::update()
     invalidate_selection();
 
     const std::deque<Preset>& presets = m_collection->get_presets();
+    const Preset* slot_printer = m_type == Preset::TYPE_FILAMENT && m_filament_idx >= 0 ?
+        filament_slot_printer(*m_preset_bundle, m_filament_idx) : nullptr;
 
     std::map<wxString, std::pair<wxBitmap*, bool>> nonsys_presets;
     //BBS: add project embedded presets logic
@@ -1839,7 +1864,8 @@ void TabPresetComboBox::update()
     for (size_t i = presets.front().is_visible ? 0 : m_collection->num_default_presets(); i < presets.size(); ++i)
     {
         const Preset& preset = presets[i];
-        if (!preset.is_visible || (!show_incompatible && !preset.is_compatible && i != idx_selected))
+        if (!preset.is_visible || (!show_incompatible && i != idx_selected &&
+            !m_preset_bundle->is_filament_compatible_for_slot(preset, slot_printer)))
             continue;
 
         // marker used for disable incompatible printer models for the selected physical printer
