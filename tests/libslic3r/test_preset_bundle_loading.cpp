@@ -3185,6 +3185,54 @@ TEST_CASE("Filaments offered for a machine follow the app's compatibility rule",
     }
 }
 
+TEST_CASE("The installed printers' own presets of an installed library filament are installed too", "[Preset][Bundle]")
+{
+    MachineFilaments f;
+
+    VendorProfile::PrinterModel model;
+    model.id                = "Printer A";
+    model.default_materials = { "Vendor PETG @Printer A" };
+    f.vendor.models         = { model };
+    f.bundle.printers.find_preset("Printer A 0.4 nozzle")->config.option<ConfigOptionString>("printer_variant", true)->value = "0.4";
+    f.add_filament(f.vendor, "Vendor PETG @Printer A", "Vendor PETG", { "Printer A 0.4 nozzle" });
+    f.add_filament(f.vendor, "Generic ABS @Printer B", "Generic ABS", { "Printer B 0.4 nozzle" });
+
+    AppConfig config;
+    config.set_variant("Vendor", "Printer A", "0.4", true);
+
+    auto install = [&f, &config](const std::map<std::string, std::string> &installed) {
+        config.set_section(AppConfig::SECTION_FILAMENTS, installed);
+        f.bundle.load_installed_printers(config);
+        f.bundle.load_installed_filaments(config);
+    };
+    auto is_installed = [&f, &config](const std::string &name) {
+        const bool in_config = config.get_section(AppConfig::SECTION_FILAMENTS).count(name) == 1;
+        CHECK(f.bundle.filaments.find_preset(name)->is_visible == in_config);
+        return in_config;
+    };
+
+    SECTION("only the presets of installed printers are added") {
+        install({ { "Generic ABS @System", "true" }, { "FilAr ABS @System", "true" } });
+
+        CHECK(is_installed("Generic ABS @Printer A"));
+        CHECK_FALSE(is_installed("Generic ABS @Printer B"));
+        CHECK_FALSE(is_installed("Vendor PETG @Printer A"));
+    }
+
+    SECTION("a printer no installed filament fits still gets its default filaments") {
+        install({ { "Generic ABS @System", "true" } });
+
+        CHECK(is_installed("Generic ABS @Printer A"));
+        CHECK(is_installed("Vendor PETG @Printer A"));
+    }
+
+    SECTION("nothing is added for a library filament that is not installed") {
+        install({ { "FilAr ABS @System", "true" } });
+
+        CHECK_FALSE(is_installed("Generic ABS @Printer A"));
+    }
+}
+
 
 namespace {
 
