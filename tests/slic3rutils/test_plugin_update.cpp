@@ -33,7 +33,7 @@
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 
 #include "catch2/catch_message.hpp"
-#include "plugin_test_utils.hpp"
+#include "plugin_python_test_utils.hpp"
 #include "test_utils.hpp"
 
 using namespace Slic3r;
@@ -98,7 +98,7 @@ std::string cloud_plugin_source(const std::string& version, bool slow = false)
 // so it is destroyed last. The interpreter itself is process-wide and finalized once by the suite.
 struct ScopedPluginManager
 {
-    ScopedDataDir python_data_dir{"plugin-update"};
+    ScopedPluginDataDir python_data_dir{"plugin-update"};
     bool          initialized = PluginManager::instance().initialize();
 
     ~ScopedPluginManager() { PluginManager::instance().shutdown(); }

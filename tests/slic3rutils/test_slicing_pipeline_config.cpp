@@ -17,7 +17,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
 #include "fff_print/test_helpers.hpp"
-#include "plugin_test_utils.hpp"
+#include "plugin_python_test_utils.hpp"
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
 
@@ -49,7 +49,7 @@ struct ScopedPluginManager
 {
     // Before initialize(): the interpreter creates {data_dir}/python/packages and {data_dir}/log,
     // which would otherwise land in the working directory.
-    ScopedDataDir python_data_dir{"plugin-python"};
+    ScopedPluginDataDir python_data_dir{"plugin-python"};
     bool initialized = false;
 
     ScopedPluginManager() { initialized = PluginManager::instance().initialize(); }
@@ -128,7 +128,7 @@ TEST_CASE("slicing-pipeline dispatch delivers the stored config to self.get_conf
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("pipeline-config");
+    ScopedPluginDataDir data_dir_guard("pipeline-config");
     PluginManager& manager = PluginManager::instance();
     load_config_probe(manager);
 
@@ -175,7 +175,7 @@ TEST_CASE("slicing-pipeline dispatch runs a selected capability missing from the
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("pipeline-no-manifest");
+    ScopedPluginDataDir data_dir_guard("pipeline-no-manifest");
     PluginManager& manager = PluginManager::instance();
     load_config_probe(manager);
 

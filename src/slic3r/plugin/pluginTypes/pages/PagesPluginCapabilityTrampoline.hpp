@@ -49,15 +49,16 @@ public:
 
         ORCA_PY_AUDIT_SCOPE();
 
-        pybind11::function override = pybind11::get_override(static_cast<PagesPluginCapability*>(this), "on_message");
-        if (!override)
-            return;
+        ORCA_PY_LOGGED_OVERRIDE_BODY(([&] {
+            pybind11::function override = pybind11::get_override(static_cast<PagesPluginCapability*>(this), "on_message");
+            if (!override)
+                return;
 
-        nlohmann::json data = nlohmann::json::parse(message, nullptr, false);
-        if (data.is_discarded())
-            data = message;
-
-        ORCA_PY_LOGGED_OVERRIDE_BODY(override(::Slic3r::json_to_py(data)));
+            nlohmann::json data = nlohmann::json::parse(message, nullptr, false);
+            if (data.is_discarded())
+                data = message;
+            override(::Slic3r::json_to_py(data));
+        }()));
     }
 };
 

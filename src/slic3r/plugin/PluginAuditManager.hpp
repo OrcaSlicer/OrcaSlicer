@@ -363,7 +363,7 @@ public:
     // and its subtree; plugin callbacks the operation invokes are judged on their own. Protected
     // paths are denied before this check.
     bool delete_target_inside_approved_subtree(const std::vector<std::string>& targets) const;
-    bool releasing_frames() const;
+    bool audit_non_interactive() const;
 
     // True when code from `filename` (a code object's co_filename) is the interpreter's own
     // stdlib: the only code a root frame's coverage passes through. Valid after install_hook().
@@ -411,6 +411,9 @@ public:
 
 private:
     friend class ScopedPluginAuditContext;
+    friend class ScopedPluginAuditReporting;
+    friend class ScopedPluginAuditDenialState;
+    friend class ScopedPluginAuditImportSuppression;
 
     PluginAuditManager() = default;
 
@@ -440,8 +443,9 @@ private:
     static thread_local std::string                   m_current_capability_name;
     static thread_local std::vector<AllowedRoot>       m_scoped_allowed_roots;
     static thread_local std::vector<RootFrame>         m_root_frames;
-    static thread_local int                            m_releasing_frames;
+    static thread_local int                            m_non_interactive;
     static thread_local bool                           m_audit_denial_pending;
+    static thread_local int                            m_audit_import_suppression_depth;
     static thread_local bool                           m_has_last_violation;
     static thread_local AuditViolation                 m_last_violation;
 
@@ -480,6 +484,51 @@ private:
     std::string                                m_previous_capability;
     std::vector<AllowedRoot>                   m_previous_scoped_roots;
     std::vector<PluginAuditManager::RootFrame> m_previous_root_frames;
+};
+
+// Exception formatting may run Python. Enforce existing grants without opening a new prompt,
+// and preserve the original event's denial state if formatting triggers another denial.
+class ScopedPluginAuditReporting
+{
+public:
+    ScopedPluginAuditReporting();
+    ~ScopedPluginAuditReporting();
+    ScopedPluginAuditReporting(const ScopedPluginAuditReporting&) = delete;
+    ScopedPluginAuditReporting& operator=(const ScopedPluginAuditReporting&) = delete;
+
+private:
+    bool           m_denial_pending;
+    bool           m_has_violation;
+    AuditViolation m_violation;
+};
+
+// Preserve the caller's denial flag across a nested plugin call. Declare before the audit
+// context so its finalizers run before the flag is restored.
+class ScopedPluginAuditDenialState
+{
+public:
+    ScopedPluginAuditDenialState() : m_previous(PluginAuditManager::m_audit_denial_pending) {}
+    ~ScopedPluginAuditDenialState() { PluginAuditManager::m_audit_denial_pending = m_previous; }
+    ScopedPluginAuditDenialState(const ScopedPluginAuditDenialState&) = delete;
+    ScopedPluginAuditDenialState& operator=(const ScopedPluginAuditDenialState&) = delete;
+
+private:
+    bool m_previous;
+};
+
+// Suppress audit decisions for this thread only while module import runs. The plugin audit context
+// stays active, so host APIs and the thread shim keep the plugin identity. A spawned thread has
+// its own thread-local depth of zero, so import-started worker operations are audited.
+class ScopedPluginAuditImportSuppression
+{
+public:
+    ScopedPluginAuditImportSuppression();
+    ~ScopedPluginAuditImportSuppression();
+    ScopedPluginAuditImportSuppression(const ScopedPluginAuditImportSuppression&) = delete;
+    ScopedPluginAuditImportSuppression& operator=(const ScopedPluginAuditImportSuppression&) = delete;
+
+private:
+    int m_previous;
 };
 
 // What a queued prompt asks the user. A runtime event, a create/delete target and a recursive

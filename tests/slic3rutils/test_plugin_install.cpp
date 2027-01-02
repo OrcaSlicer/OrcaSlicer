@@ -19,7 +19,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "catch2/catch_message.hpp"
-#include "plugin_test_utils.hpp"
+#include "plugin_python_test_utils.hpp"
 #include "test_utils.hpp"
 
 #include <boost/filesystem.hpp>
@@ -124,7 +124,7 @@ void write_wheel(const fs::path& path, const std::string& dist_name)
 struct ScopedPluginManager
 {
     // Before initialize(): the interpreter creates {data_dir}/python/packages and {data_dir}/log.
-    ScopedDataDir python_data_dir{"plugin-install-state"};
+    ScopedPluginDataDir python_data_dir{"plugin-install-state"};
     bool          initialized = PluginManager::instance().initialize();
 
     ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
@@ -558,7 +558,7 @@ TEST_CASE("a plugin load sets an unparsable install-state sidecar aside and keep
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("failed-registration-unreadable");
+    ScopedPluginDataDir data_dir_guard("failed-registration-unreadable");
     const fs::path plugin_dir = data_dir_guard.plugins_dir() / "Failing_Plugin";
     write_py_file(plugin_dir, "Failing_Plugin.py", FAILING_REGISTRATION_PLUGIN_SOURCE);
 
@@ -589,7 +589,7 @@ TEST_CASE("a plugin that declares permissions loads over an unparsable install-s
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("declaring-over-unparsable");
+    ScopedPluginDataDir data_dir_guard("declaring-over-unparsable");
     const fs::path plugin_dir = data_dir_guard.plugins_dir() / "Declaring_Plugin";
     write_py_file(plugin_dir, "Declaring_Plugin.py",
                   declaring_plugin_source("Declaring Plugin", R"(fs_read=["/declared/read"])"));
@@ -618,7 +618,7 @@ TEST_CASE("a plugin that declares the tools is asked for them in its one permiss
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
     const bool     answer = GENERATE(true, false);
-    ScopedDataDir  data_dir_guard("tools-declaring");
+    ScopedPluginDataDir data_dir_guard("tools-declaring");
     const fs::path plugin_dir = data_dir_guard.plugins_dir() / "Tools_Declaring_Plugin";
     write_py_file(plugin_dir, "Tools_Declaring_Plugin.py",
                   declaring_plugin_source("Tools Declaring Plugin", R"(fs_read=["/declared/read"], tools=True)"));
@@ -650,7 +650,7 @@ TEST_CASE("a plugin load leaves a sidecar path that is not a file in place", "[P
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("failed-registration-non-regular");
+    ScopedPluginDataDir data_dir_guard("failed-registration-non-regular");
     const fs::path plugin_dir = data_dir_guard.plugins_dir() / "Failing_Plugin";
     write_py_file(plugin_dir, "Failing_Plugin.py", FAILING_REGISTRATION_PLUGIN_SOURCE);
 
@@ -675,7 +675,7 @@ TEST_CASE("a failed plugin registration disables a readable install-state sideca
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("failed-registration-readable");
+    ScopedPluginDataDir data_dir_guard("failed-registration-readable");
     const fs::path plugin_dir = data_dir_guard.plugins_dir() / "Failing_Plugin";
     write_py_file(plugin_dir, "Failing_Plugin.py", FAILING_REGISTRATION_PLUGIN_SOURCE);
 
