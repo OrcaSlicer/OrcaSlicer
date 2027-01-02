@@ -943,6 +943,7 @@ struct Sidebar::priv
     // scrolled_sizer. BBS hosts the equivalent widgets inside an m_filament_area_wrapper
     // that Orca's sidebar has no counterpart for, so these are parented to p->scrolled.
     wxPanel*          m_btn_add_mixed_filament{nullptr};  // "+ Add Mixed Filament" full-width button
+    ScalableButton*   m_icon_add_mixed_filament{nullptr}; // its "+" icon
     wxPanel*          m_panel_mixed_title{nullptr};       // title row: "Mixed Filament" + add/del buttons
     StaticLine*       m_text_mixed_title{nullptr};
     ScalableButton*   m_btn_mixed_add{nullptr};
@@ -3518,6 +3519,7 @@ Sidebar::Sidebar(Plater *parent)
         auto* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
         auto* icon_add  = new ScalableButton(p->m_btn_add_mixed_filament, wxID_ANY, "add_filament", wxEmptyString,
                                              wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, false, 16);
+        p->m_icon_add_mixed_filament = icon_add; // ORCA kept for msw_rescale()
         auto* add_label = new wxStaticText(p->m_btn_add_mixed_filament, wxID_ANY, _L("Add Mixed Filament"),
                                            wxDefaultPosition, wxDefaultSize, 0);
         add_label->SetFont(::Label::Body_13);
@@ -5624,6 +5626,15 @@ void Sidebar::msw_rescale()
     p->m_flushing_volume_btn->Rescale();
     set_flushing_volume_warning(is_flush_config_modified()); // ORCA reapply appearance
 
+    p->m_icon_add_mixed_filament->msw_rescale();
+    p->m_btn_add_mixed_filament->SetMinSize(wxSize(-1, FromDIP(23)));
+    p->m_btn_add_mixed_filament->Layout();
+
+    p->m_btn_mixed_del_all->msw_rescale();
+    p->m_btn_mixed_del->msw_rescale();
+    p->m_btn_mixed_add->msw_rescale();
+    p->m_panel_mixed_title->Layout();
+
     //BBS
     p->left_extruder->Rescale();
     p->right_extruder->Rescale();
@@ -5677,6 +5688,9 @@ void Sidebar::msw_rescale()
     p->btn_reslice     ->SetMinSize(wxSize(-1, scaled_height));
 #endif
     p->scrolled->Layout();
+
+    // ORCA: Mixed rows are custom-drawn with sizes fixed when they are built, so they need rebuilding for the new scale.
+    update_mixed_filament_list();
 
     p->searcher.dlg_msw_rescale();
 }
