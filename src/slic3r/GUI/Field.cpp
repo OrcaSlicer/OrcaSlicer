@@ -160,9 +160,8 @@ ThumbnailErrors validate_thumbnails_string(wxString& str, const wxString& def_ex
 
     auto [thumbnails_list, errors] = GCodeThumbnails::make_and_check_thumbnail_list(input_string);
     if (!thumbnails_list.empty()) {
-        const auto& extentions = ConfigOptionEnum<GCodeThumbnailsFormat>::get_enum_names();
-        for (const auto& [format, size] : thumbnails_list)
-            str += format_wxstr("%1%x%2%/%3%, ", size.x(), size.y(), extentions[int(format)]);
+        for (const auto& thumbnail : thumbnails_list)
+            str += from_u8(GCodeThumbnails::to_config_string(thumbnail) + ", ");
         str.resize(str.Len() - 2);
     }
 
