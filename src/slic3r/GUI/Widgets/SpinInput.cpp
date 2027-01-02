@@ -143,9 +143,11 @@ void SpinInput::SetTextColor(StateColor const &color)
 void SpinInput::SetSize(wxSize const &size)
 {
     StaticBox::SetSize(size);
-    // ORCA: a height given here is wanted, so Rescale() must not take it for an old one
-    if (size.y > 0)
-        wxWindow::SetMinSize(wxSize(GetMinSize().x, size.y));
+    // ORCA: a size given here is wanted, so Rescale() must not take it for an old one
+    wxSize min_size = GetMinSize();
+    if (size.x > 0) min_size.x = size.x;
+    if (size.y > 0) min_size.y = size.y;
+    wxWindow::SetMinSize(min_size);
     Rescale();
 }
 
@@ -188,10 +190,15 @@ void SpinInput::Rescale()
     apply_input_corner_radius();
     // ORCA: on a DPI change wx scales the font of the text control but leaves its size, which clips the text
     fit_text_ctrl_to_font(text_ctrl);
-    // ORCA: messureSize() starts from the current height and only makes it larger. After a change to a lower scale that
-    // is the old, larger height, so start from the minimum height, which wxWidgets has scaled already.
-    if (const int min_height = GetMinSize().y; min_height > 0 && GetSize().y > min_height)
-        wxWindow::SetSize(wxSize(-1, min_height));
+    // ORCA: messureSize() keeps the current width, and the current height unless the text needs more. After a DPI change
+    // both are from the old scale, so start from the minimum size, which wxWidgets has scaled already.
+    const wxSize min_size = GetMinSize();
+    wxSize       size     = GetSize();
+    if (min_size.x > 0)
+        size.x = min_size.x;
+    if (min_size.y > 0 && size.y > min_size.y)
+        size.y = min_size.y;
+    wxWindow::SetSize(size);
     messureSize();
 }
 
