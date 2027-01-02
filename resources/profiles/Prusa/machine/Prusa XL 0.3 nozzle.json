@@ -17,5 +17,9 @@
 	"min_layer_height": "0.05",
 	"retraction_length": "0.7",
 	"retraction_speed": "35",
-	"deretraction_speed": "25"
+	"deretraction_speed": "25",
+	"machine_max_acceleration_travel": [
+		"3000",
+		"2500"
+	]
 }

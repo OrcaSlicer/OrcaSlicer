@@ -36,5 +36,9 @@
 		"440x240/QOI",
 		"480x240/QOI",
 		"640x480/PNG"
+	],
+	"machine_max_acceleration_travel": [
+		"4000",
+		"2500"
 	]
 }

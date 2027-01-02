@@ -28,7 +28,7 @@
 	"overhang_3_4_speed": [
 		"20"
 	],
-	"support_top_z_distance": "0.17",
+	"support_top_z_distance": "0.2",
 	"support_interface_speed": [
 		"80"
 	],
@@ -54,5 +54,7 @@
 	],
 	"internal_solid_infill_acceleration": [
 		"6000"
-	]
+	],
+	"support_interface_spacing": "0.25",
+	"raft_contact_distance": "0.2"
 }

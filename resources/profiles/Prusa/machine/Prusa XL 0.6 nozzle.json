@@ -15,5 +15,9 @@
 	],
 	"max_layer_height": "0.4",
 	"min_layer_height": "0.15",
-	"retraction_length": "0.7"
+	"retraction_length": "0.7",
+	"machine_max_acceleration_travel": [
+		"5000",
+		"2500"
+	]
 }
