@@ -1802,7 +1802,7 @@ private:
     void _render_overlay_toolbars();
     size_t _overlay_signature(const ImDrawData* draw_data) const;
     void _render_style_editor();
-    void _render_volumes_for_picking(const Camera& camera) const;
+    void _render_volumes_for_picking(const Camera& camera, std::set<int>* found_idxs = nullptr, bool skip_selected = false) const;
     void _render_current_gizmo() const;
     void _render_gizmos_overlay();
     void _place_main_toolbar();
@@ -1824,6 +1824,7 @@ private:
     void _render_paint_toolbar() const;
     float _render_assembly_tooltip_button(ImGuiWrapper* imgui_wrapper) const;
     void _render_assemble_control();
+    void _apply_explosion_ratio();
     void _render_assemble_info() const;
 #if ENABLE_SHOW_CAMERA_TARGET
     void _render_camera_target();
