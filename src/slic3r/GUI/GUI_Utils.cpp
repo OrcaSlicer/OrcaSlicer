@@ -650,7 +650,7 @@ void update_dark_ui(wxWindow* window)
 #endif
 
 // ORCA helper function for rescaling all child controls of dialog at once. It loops in all controls. use wisely
-void rescale_controls(wxWindow* parent)
+void rescale_controls(wxWindow* parent, const std::function<void(wxWindow*)>& custom)
 {
     if (!parent) return;
 
@@ -681,7 +681,9 @@ void rescale_controls(wxWindow* parent)
             sbtn->msw_rescale();
         else if (auto* cnv = dynamic_cast<DragCanvas*>(child))
             cnv->Rescale();
-        rescale_controls(child);
+        else if (custom)
+            custom(child);
+        rescale_controls(child, custom);
     }
 }
 
