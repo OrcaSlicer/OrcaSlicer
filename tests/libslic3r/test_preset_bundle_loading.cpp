@@ -1443,6 +1443,155 @@ TEST_CASE("A user printer with more extruders than its parent keeps every extrud
     }
 }
 
+TEST_CASE("A kept setting keeps its value when the parent preset changes", "[Preset][Bundle]")
+{
+    // The system process an installed version ships. "Update" gives both settings a new value.
+    auto add_parent = [](PresetCollection &coll, double layer_height, double brim_width) {
+        Preset &parent = add_inmemory_preset(coll, "Parent Process");
+        parent.config.option<ConfigOptionFloat>("layer_height", true)->value = layer_height;
+        parent.config.option<ConfigOptionFloat>("brim_width", true)->value   = brim_width;
+        parent.is_system  = true;
+        parent.setting_id = "parent-id";
+    };
+    auto find_child = [](PresetCollection &coll) {
+        Preset *child = coll.find_preset("User Process", false, true);
+        REQUIRE(child != nullptr);
+        return child;
+    };
+
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection installed;
+    add_parent(installed, 0.2, 5);
+    write_minimal_child(temp_dir.path() / PRESET_PRINT_NAME / "User Process.json", "User Process", "Parent Process");
+    PresetsConfigSubstitutions substitutions;
+    auto load = [&](PresetCollection &coll) {
+        coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions, ForwardCompatibilitySubstitutionRule::Disable);
+    };
+    load(installed);
+    CHECK(find_child(installed)->kept_keys.empty());
+
+    installed.select_preset_by_name("User Process", true);
+    installed.get_edited_preset().kept_keys = {"layer_height"};
+    installed.save_current_preset("User Process");
+
+    SECTION("loaded from its file") {
+        RenameTestCollection updated;
+        add_parent(updated, 0.3, 8);
+        load(updated);
+        const Preset *child = find_child(updated);
+        CHECK_THAT(child->config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.2, 1e-9));
+        CHECK_THAT(child->config.opt_float("brim_width"), Catch::Matchers::WithinAbs(8, 1e-9));
+    }
+
+    SECTION("loaded and saved again before the update") {
+        RenameTestCollection reopened;
+        add_parent(reopened, 0.2, 5);
+        load(reopened);
+        CHECK(find_child(reopened)->kept_keys == std::set<std::string>{"layer_height"});
+        reopened.select_preset_by_name("User Process", true);
+        reopened.save_current_preset("User Process");
+
+        RenameTestCollection updated;
+        add_parent(updated, 0.3, 8);
+        load(updated);
+        CHECK_THAT(find_child(updated)->config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.2, 1e-9));
+    }
+
+    SECTION("saved again without keeping it") {
+        installed.get_edited_preset().kept_keys.clear();
+        installed.save_current_preset("User Process");
+
+        RenameTestCollection updated;
+        add_parent(updated, 0.3, 8);
+        load(updated);
+        CHECK_THAT(find_child(updated)->config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.3, 1e-9));
+    }
+
+    SECTION("synced through the cloud") {
+        std::map<std::string, std::string> uploaded;
+        REQUIRE(installed.get_differed_values_to_update(*find_child(installed), uploaded) == 0);
+        uploaded[BBL_JSON_KEY_SETTING_ID] = "child-id";
+        uploaded[BBL_JSON_KEY_USER_ID]    = "user";
+
+        RenameTestCollection other_computer;
+        add_parent(other_computer, 0.2, 5);
+        REQUIRE(other_computer.load_user_preset("User Process", uploaded, substitutions, ForwardCompatibilitySubstitutionRule::Disable));
+        CHECK(find_child(other_computer)->kept_keys == std::set<std::string>{"layer_height"});
+    }
+
+    SECTION("detached") {
+        installed.save_current_preset("User Process", true);
+        CHECK(installed.get_selected_preset().kept_keys.empty());
+    }
+}
+
+TEST_CASE("A detached printer keeps the filaments and processes of its original printer", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    bundle.printers.update_user_presets_directory(temp_dir.path().string(), PRESET_PRINTER_NAME);
+    for (const char *name : {"Original Printer", "Other Printer"}) {
+        add_inmemory_preset(bundle.printers, name).is_system = true;
+        Preset &process = add_inmemory_preset(bundle.prints, std::string("Process @") + name);
+        process.is_system = true;
+        process.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {name};
+    }
+    auto offered = [&bundle](const char *printer_name) {
+        const Preset *process = bundle.prints.find_preset(std::string("Process @") + printer_name);
+        REQUIRE(process != nullptr);
+        return is_compatible_with_printer(PresetWithVendorProfile(*process, nullptr),
+                                          PresetWithVendorProfile(bundle.printers.get_selected_preset(), nullptr));
+    };
+    auto sources = [&bundle]() -> std::vector<std::string>& {
+        return bundle.printers.get_edited_preset().config.option<ConfigOptionStrings>("preset_source_printers", true)->values;
+    };
+    REQUIRE(bundle.printers.select_preset_by_name("Original Printer", true));
+
+    SECTION("detached from a system printer") {
+        bundle.printers.save_current_preset("My Printer", true);
+        CHECK(bundle.printers.get_selected_preset().inherits().empty());
+        CHECK(sources() == std::vector<std::string>{"Original Printer"});
+        CHECK(offered("Original Printer"));
+        CHECK_FALSE(offered("Other Printer"));
+    }
+    SECTION("detached when saved again under its own name") {
+        bundle.printers.save_current_preset("My Printer");
+        CHECK(bundle.printers.get_selected_preset().inherits() == "Original Printer");
+        CHECK(sources().empty());
+        bundle.printers.save_current_preset("My Printer", true);
+        CHECK(bundle.printers.get_selected_preset().inherits().empty());
+        CHECK(offered("Original Printer"));
+        CHECK_FALSE(offered("Other Printer"));
+    }
+    SECTION("with other printers picked") {
+        sources() = {"Other Printer"};
+        bundle.printers.save_current_preset("My Printer", true);
+        CHECK(offered("Other Printer"));
+        CHECK_FALSE(offered("Original Printer"));
+    }
+    SECTION("with every printer picked") {
+        sources() = {ALL_PRINTERS};
+        bundle.printers.save_current_preset("My Printer", true);
+        CHECK(offered("Other Printer"));
+        CHECK(offered("Original Printer"));
+    }
+}
+
+TEST_CASE("A project lists the kept settings of its presets", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.prints, "Parent Process").is_system = true;
+    add_inmemory_preset(bundle.prints, "User Process", "Parent Process").kept_keys = {"layer_height"};
+    bundle.prints.select_preset_by_name("User Process", true);
+
+    const DynamicPrintConfig config = bundle.full_config();
+    const auto *listed = config.option<ConfigOptionStrings>("different_settings_to_system");
+    REQUIRE(listed != nullptr);
+    REQUIRE(!listed->values.empty());
+    CHECK(PresetBundle::project_different_keys(listed->values.front()).count("layer_height") == 1);
+    CHECK(PresetBundle::project_different_keys(listed->values.front()).count("brim_width") == 0);
+}
+
 TEST_CASE("A user preset synced to the cloud and back keeps its values on every nozzle variant", "[Preset][Bundle]")
 {
     // Two extruders with a Standard and a High Flow variant each, as on a dual-nozzle printer.
@@ -1538,6 +1687,7 @@ TEST_CASE("A user filament synced to the cloud and back keeps its values and uns
             REQUIRE(synced != nullptr);
             CHECK(synced->config.opt_serialize("nozzle_temperature") == "200,210");
             CHECK(synced->config.opt_serialize("filament_retraction_length") == "1.2,nil");
+            CHECK(synced->kept_keys.empty());
         }
     }
 }
@@ -9377,6 +9527,49 @@ TEST_CASE("A system preset resolves by a name it was renamed from", "[Preset][Bu
                                          ForwardCompatibilitySubstitutionRule::EnableSilent, error));
     CHECK(config.opt_string("printer_model") == "Acme One");
     CHECK_THAT(config.opt_float("extruder_clearance_dist_to_rod"), Catch::Matchers::WithinAbs(33., 1e-6));
+}
+
+TEST_CASE("The vendors user printers depend on are read from their files", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    ScopedDataDir      data(temp_dir.path() / "data");
+    ScopedResourcesDir resources(temp_dir.path() / "resources");
+    write_acme_printer_vendor(temp_dir.path() / "resources" / "profiles", 33.);
+    const fs::path user = temp_dir.path() / "data" / PRESET_USER_DIR / "default";
+    auto write = [&user](const char *file, const char *text) {
+        fs::create_directories((user / file).parent_path());
+        boost::nowide::ofstream((user / file).string()) << text;
+    };
+    auto check_found = [&write](const char *file, const char *text) {
+        write(file, text);
+        CHECK(PresetBundle::vendors_of_user_printers() == std::set<std::string>{"Acme"});
+    };
+    CHECK(PresetBundle::vendors_of_user_printers().empty());
+
+    SECTION("by parent") { check_found("machine/Copy.json", R"({"inherits": "Acme Printer"})"); }
+    SECTION("detached") { check_found("machine/base/Detached.json", R"({"inherits": "", "preset_source_printers": ["Acme Printer"]})"); }
+    SECTION("detached, with every printer picked") { check_found("machine/Detached.json", R"({"preset_source_printers": ["*", "Acme Printer"]})"); }
+    SECTION("in a bundle") { check_found("_local/Bundle/machine/Copy.json", R"({"inherits": "Acme Printer"})"); }
+    SECTION("beside a broken file")
+    {
+        write("machine/Broken.json", "{");
+        check_found("machine/Copy.json", R"({"inherits": "Acme Printer"})");
+    }
+}
+
+TEST_CASE("User files that need no vendor name none", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    ScopedDataDir      data(temp_dir.path() / "data");
+    ScopedResourcesDir resources(temp_dir.path() / "resources");
+    write_acme_printer_vendor(temp_dir.path() / "resources" / "profiles", 33.);
+    const fs::path user = temp_dir.path() / "data" / PRESET_USER_DIR / "default";
+    fs::create_directories(user / "machine");
+    fs::create_directories(user / "process");
+    boost::nowide::ofstream((user / "machine" / "Root.json").string()) << R"({"inherits": "", "preset_source_printers": ["*"]})";
+    boost::nowide::ofstream((user / "machine" / "Child.json").string()) << R"({"inherits": "Root"})";
+    boost::nowide::ofstream((user / "process" / "Process.json").string()) << R"({"inherits": "Acme Printer"})";
+    CHECK(PresetBundle::vendors_of_user_printers().empty());
 }
 
 TEST_CASE("A system preset no vendor lists is not resolved", "[Preset][Bundle]")

@@ -75,6 +75,7 @@ static const std::set<std::string> custom_keys = {
     // Compatibility and preset / profile bookkeeping.
     "compatible_prints",
     "compatible_printers",
+    "preset_source_printers",
     "compatible_machine_expression_group",
     "compatible_process_expression_group",
     "inherits_group",

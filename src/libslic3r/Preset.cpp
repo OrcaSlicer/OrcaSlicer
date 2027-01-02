@@ -820,7 +820,7 @@ bool Preset::save(DynamicPrintConfig* parent_config)
 
     //BBS: only save difference if it has parent
     if (parent_config) {
-        std::vector<std::string> dirty_options = config.diff(*parent_config);
+        std::vector<std::string> dirty_options = keys_to_save(*parent_config);
 
         std::string extruder_id_name, extruder_variant_name;
         std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
@@ -837,7 +837,7 @@ bool Preset::save(DynamicPrintConfig* parent_config)
         {
             ConfigOption *opt_src = config.option(option);
             ConfigOption *opt_dst = temp_config.option(option, true);
-            if (opt_dst->is_scalar() || !(opt_dst->nullable()) || is_filament_extruder_override_key(option))
+            if (opt_dst->is_scalar() || !(opt_dst->nullable()) || is_filament_extruder_override_key(option) || kept_keys.count(option) > 0)
                 opt_dst->set(opt_src);
             else {
                 ConfigOptionVectorBase* opt_vec_src = static_cast<ConfigOptionVectorBase*>(opt_src);
@@ -884,6 +884,41 @@ bool Preset::save(DynamicPrintConfig* parent_config)
         this->save_info(idx_file.string());
     }
     return true;
+}
+
+std::vector<std::string> Preset::keys_to_save(const DynamicPrintConfig &parent_config) const
+{
+    std::vector<std::string>    keys = config.diff(parent_config);
+    const std::set<std::string> differing(keys.begin(), keys.end());
+    for (const std::string &key : kept_keys)
+        if (differing.count(key) == 0 && config.has(key))
+            keys.push_back(key);
+    return keys;
+}
+
+bool Preset::has_unset_value(const ConfigOption &option)
+{
+    const auto *vec = dynamic_cast<const ConfigOptionVectorBase *>(&option);
+    for (size_t i = 0; vec != nullptr && i < vec->size(); ++i)
+        if (vec->is_nil(i))
+            return true;
+    return false;
+}
+
+void Preset::find_kept_keys(const DynamicPrintConfig &saved, const DynamicPrintConfig &parent_config)
+{
+    std::string extruder_id_name, extruder_variant_name;
+    std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
+    Preset::get_extruder_names_and_keysets(type, extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
+
+    kept_keys.clear();
+    for (const std::string &key : saved.keys()) {
+        if (key == extruder_id_name || key == extruder_variant_name)
+            continue; // always saved
+        const ConfigOption *own = config.option(key), *inherited = parent_config.option(key);
+        if (own != nullptr && inherited != nullptr && *own == *inherited && !has_unset_value(*own))
+            kept_keys.insert(key);
+    }
 }
 
 void Preset::reload(Preset const &parent)
@@ -936,6 +971,14 @@ bool is_compatible_with_print(const PresetWithVendorProfile &preset, const Prese
             compatible_prints->values.end();
 }
 
+// A detached printer names the printers whose presets it uses instead.
+static const std::vector<std::string>& preset_source_printers(const Preset &printer)
+{
+    static const std::vector<std::string> none;
+    const auto *sources = printer.config.option<ConfigOptionStrings>("preset_source_printers");
+    return sources == nullptr ? none : sources->values;
+}
+
 //BBS: If one filament or process preset is compatible with one system printer preset,
 // then we think this filament or process preset should be compatible with all
 // user printer preset which is inherited from this system printer preset.
@@ -945,10 +988,15 @@ bool is_compatible_with_parent_printer(const PresetWithVendorProfile& preset, co
 {
     auto *compatible_printers     = dynamic_cast<const ConfigOptionStrings*>(preset.preset.config.option("compatible_printers"));
     bool  has_compatible_printers = compatible_printers != nullptr && ! compatible_printers->values.empty();
+    if (!has_compatible_printers)
+        return false;
+    auto is_listed = [compatible_printers](const std::string &name) {
+        return std::find(compatible_printers->values.begin(), compatible_printers->values.end(), name) != compatible_printers->values.end();
+    };
+    const std::vector<std::string> &sources = preset_source_printers(active_printer.preset);
     //BBS: FIXME only check the parent now, but should check grand-parent as well.
-    return has_compatible_printers &&
-           std::find(compatible_printers->values.begin(), compatible_printers->values.end(), active_printer.preset.inherits()) !=
-               compatible_printers->values.end();
+    return is_listed(active_printer.preset.inherits()) ||
+           std::any_of(sources.begin(), sources.end(), [&is_listed](const std::string &name) { return name == ALL_PRINTERS || is_listed(name); });
 }
 
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config)
@@ -961,9 +1009,11 @@ bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const Pre
     // Orca: check excluded printers
     if (preset.vendor != nullptr && preset.preset.type == Preset::TYPE_FILAMENT) {
         const auto& excluded_printers = preset.preset.m_excluded_from;
+        const auto& sources           = preset_source_printers(active_printer.preset);
         const auto  excluded         = preset.vendor->name == PresetBundle::ORCA_FILAMENT_LIBRARY &&
                               (excluded_printers.find(active_printer.preset.name) != excluded_printers.end() ||
-                               excluded_printers.find(active_printer.preset.inherits()) != excluded_printers.end());
+                               excluded_printers.find(active_printer.preset.inherits()) != excluded_printers.end() ||
+                               std::any_of(sources.begin(), sources.end(), [&excluded_printers](const std::string &name) { return excluded_printers.count(name) > 0; }));
         if (excluded)
             return false;
     }
@@ -1701,7 +1751,7 @@ static std::vector<std::string> s_Preset_printer_options {
     "printer_model", "printer_variant", "printer_extruder_id", "printer_extruder_variant", "extruder_variant_list", "default_nozzle_volume_type",
     "printable_height", "extruder_printable_height", "extruder_clearance_radius", "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod", "extruder_clearance_dist_to_rod",
     "nozzle_height", "master_extruder_id",
-    "default_print_profile", "inherits",
+    "default_print_profile", "inherits", "preset_source_printers",
     "scan_first_layer", "enable_power_loss_recovery", "wrapping_detection_layers", "wrapping_exclude_area", "machine_load_filament_time", "machine_unload_filament_time", "machine_tool_change_time", "time_cost", "machine_pause_gcode", "template_custom_gcode",
     "nozzle_type", "nozzle_hrc","auxiliary_fan", "sync_auxiliary_fan_to_second_fan", "fan_direction", "nozzle_volume","upward_compatible_machine", "z_hop_types", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","support_cooling_filter","cooling_filter_enabled","printer_structure","farthest_point_timelapse",
     "best_object_pos", "head_wrap_detect_zone",
@@ -2016,6 +2066,7 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
             preset.config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
             merge_legacy_printer_plugin_manifest(preset.config, legacy_plugin_refs);
             pad_printer_variant_vectors(preset.config);
+            preset.find_kept_keys(config, inherit_preset->config);
         }
         else {
             auto inherits_config2 = dynamic_cast<ConfigOptionString *>(inherits_config);
@@ -2297,7 +2348,7 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
         *new_preset = preset;
 
         DynamicPrintConfig temp_config;
-        std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        std::vector<std::string> dirty_options = preset.keys_to_save(parent_preset->config);
 
         std::string extruder_id_name, extruder_variant_name;
         std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
@@ -2314,7 +2365,7 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
         {
             ConfigOption *opt_src = preset.config.option(option);
             ConfigOption *opt_dst = temp_config.option(option, true);
-            if (opt_dst->is_scalar() || !(opt_dst->nullable()) || is_filament_extruder_override_key(option))
+            if (opt_dst->is_scalar() || !(opt_dst->nullable()) || is_filament_extruder_override_key(option) || preset.kept_keys.count(option) > 0)
                 opt_dst->set(opt_src);
             else {
                 ConfigOptionVectorBase* opt_vec_src = static_cast<ConfigOptionVectorBase*>(opt_src);
@@ -2363,7 +2414,7 @@ int PresetCollection::get_differed_values_to_update(Preset& preset, std::map<std
     }
     if (parent_preset) {
         DynamicPrintConfig temp_config;
-        std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        std::vector<std::string> dirty_options = preset.keys_to_save(parent_preset->config);
 
         // Send the variant layout even when it matches the parent's, as the local save does: the loader
         // sizes the per-variant values by it and would otherwise keep only the first one.
@@ -2484,6 +2535,7 @@ void PresetCollection::load_project_embedded_presets(std::vector<Preset*>& proje
                 extend_default_config_length(config, false, {});
                 preset->config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
                 merge_legacy_printer_plugin_manifest(preset->config, legacy_plugin_refs);
+                preset->find_kept_keys(config, inherit_preset->config);
             }
             else if (inherits_value.empty() && m_type == Preset::TYPE_FILAMENT &&
                      config.has("filament_extruder_variant")) {
@@ -2924,6 +2976,12 @@ bool PresetCollection::load_user_preset(std::string name, std::map<std::string, 
                 m_edited_preset.config = new_config;
             }
             iter->config = new_config;
+            if (inherit_preset)
+                iter->find_kept_keys(cloud_config, inherit_preset->config);
+            else
+                iter->kept_keys.clear();
+            if (iter->name == m_edited_preset.name)
+                m_edited_preset.kept_keys = iter->kept_keys;
             iter->updated_time = cloud_update_time;
             iter->sync_info    = "save";
             iter->version      = cloud_version.value();
@@ -2946,6 +3004,8 @@ bool PresetCollection::load_user_preset(std::string name, std::map<std::string, 
             preset.loaded = true;
             preset.bundle_id = load_origin.bundle_id;
             preset.config = new_config;
+            if (inherit_preset)
+                preset.find_kept_keys(cloud_config, inherit_preset->config);
             preset.updated_time = cloud_update_time;
             preset.sync_info   = "save";
             preset.version      = cloud_version.value();
@@ -3605,6 +3665,16 @@ std::map<std::string, std::vector<Preset const *>> PresetCollection::get_filamen
 //BBS: add project embedded preset logic
 PresetCollection::BeforeSaveFn PresetCollection::s_before_save_fn;
 
+// A printer about to lose its parent keeps the filaments and processes made for it, unless others were chosen.
+static void keep_presets_of(Preset &printer, const std::string &parent_name)
+{
+    if (printer.type != Preset::TYPE_PRINTER || parent_name.empty())
+        return;
+    auto *sources = printer.config.option<ConfigOptionStrings>("preset_source_printers", true);
+    if (sources->values.empty())
+        sources->values = {parent_name};
+}
+
 void PresetCollection::save_current_preset(const std::string &new_name, bool detach, bool save_to_project, Preset* _curr_preset)
 {
     Preset curr_preset = _curr_preset ? *_curr_preset : m_edited_preset;
@@ -3643,12 +3713,15 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         }
         // Overwriting an existing preset.
         preset.config = std::move(curr_preset.config);
+        preset.kept_keys = std::move(curr_preset.kept_keys);
         // The newly saved preset will be activated -> make it visible.
         preset.is_visible = true;
         //TODO: remove the detach logic
         if (detach) {
             // Clear the link to the parent profile.
+            keep_presets_of(preset, preset.inherits());
             preset.vendor = nullptr;
+            preset.kept_keys.clear();
 			preset.inherits().clear();
 			preset.alias.clear();
 			preset.renamed_from.clear();
@@ -3684,7 +3757,9 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         preset.setting_id.clear();
         if (detach) {
         	// Clear the link to the parent profile.
+            keep_presets_of(preset, is_base_preset(preset) ? old_name : inherits);
         	inherits.clear();
+            preset.kept_keys.clear();
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": save preset %1% , with detach")%new_name;
         } else if (is_base_preset(preset)) {
             inherits = old_name;
@@ -4429,6 +4504,10 @@ std::vector<std::string> PresetCollection::dirty_options_without_option_list(con
             if (reference->config.has(opt_key) != edited->config.has(opt_key))
                 changed.emplace_back(opt_key);
         }
+        // A project lists the kept settings too, or opening it after a profile update would replace them.
+        for (const std::string &opt_key : edited->kept_keys)
+            if (std::find(changed.begin(), changed.end(), opt_key) == changed.end())
+                changed.emplace_back(opt_key);
         auto iter = changed.begin();
         while (iter != changed.end()) {
             if (option_ignore_list.find(*iter) != option_ignore_list.end()) {

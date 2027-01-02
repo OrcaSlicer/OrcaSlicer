@@ -247,6 +247,7 @@ public:
     void        item_value_changed(wxDataViewEvent& event);
     void        set_em_unit(int em) { m_em_unit = em; }
     bool        has_unselected_options();
+    void        select_options(const std::set<std::string>& keys); // and unselect the others
 
     std::vector<std::string> options(Preset::Type type, bool selected);
     std::vector<std::string> selected_options();
@@ -450,6 +451,26 @@ public:
     FullCompareDialog(const wxString& option_name, const wxString& old_value, const wxString& new_value,
                       const wxString& old_value_header, const wxString& new_value_header);
     ~FullCompareDialog() override = default;
+};
+
+
+//------------------------------------------
+//          KeepInheritedDialog
+//------------------------------------------
+// Picks the inherited settings a preset keeps when its parent changes.
+class KeepInheritedDialog : public DPIDialog
+{
+    DiffViewCtrl*         m_tree { nullptr };
+    std::set<std::string> m_kept_not_listed;
+
+public:
+    KeepInheritedDialog(wxWindow* parent, const Preset& preset, const Preset& parent_preset, const std::set<std::string>& kept_keys);
+
+    std::set<std::string> kept_keys();
+    bool                  all_kept();
+
+protected:
+    void on_dpi_changed(const wxRect& suggested_rect) override;
 };
 
 

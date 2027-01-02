@@ -2927,6 +2927,14 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings());
     def->cli = ConfigOptionDef::nocli;
 
+    // Set in the save dialog, for a printer without a parent.
+    def = this->add("preset_source_printers", coStrings);
+    def->label = L("Filaments and processes from other printers");
+    def->tooltip = L("This printer also offers the filaments and processes made for these printers.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionStrings());
+    def->cli = ConfigOptionDef::nocli;
+
     //BBS.
     def        = this->add("upward_compatible_machine", coStrings);
     def->label = L("upward compatible machine");

@@ -7,6 +7,7 @@
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "GUI_Utils.hpp"
 #include <optional>
+#include <set>
 #include <string>
 #include <wx/anybutton.h>
 #include <wx/sizer.h>
@@ -15,7 +16,9 @@
 #include <wx/event.h>
 #include <wx/string.h>
 
+class Label;
 class RadioGroup;
+class ScalableButton;
 class TextInput;
 class wxBoxSizer;
 class wxCommandEvent;
@@ -99,10 +102,21 @@ private:
         bool                m_save_to_project {false};
         RadioGroup*         m_radio_group; // ORCA
         bool                m_detach{false};
+        bool                m_has_parent{false};
+        std::set<std::string> m_kept_keys;
+        Label*              m_keep_label    {nullptr}; // null for a preset without a parent, like the button
+        ScalableButton*     m_keep_btn      {nullptr};
+        std::vector<std::string> m_source_printers;
+        Label*              m_source_label  {nullptr}; // only for a printer
 
         Button*             m_ok_btn        {nullptr};
 
         void update();
+        void update_keep_label();
+        void update_source_label();
+        bool uses_all_printers() const;
+        // A printer with a parent uses the parent's filaments and processes.
+        bool picks_source_printers() const { return m_source_label != nullptr && (m_detach || !m_has_parent); }
     };
 
     std::vector<Item*>   m_items;
@@ -117,8 +131,9 @@ private:
     std::string         m_old_preset_name;
 
 public:
-    SavePresetDialog(wxWindow* parent, Preset::Type type, int mode = 0, std::string suffix = "");
-    SavePresetDialog(wxWindow* parent, std::vector<Preset::Type> types, int mode = 0, std::string suffix = "");
+    // mode is the settings mode; a caller that does not read get_detach_value() leaves it out, and detaching is not offered.
+    SavePresetDialog(wxWindow* parent, Preset::Type type, int mode = -1, std::string suffix = "");
+    SavePresetDialog(wxWindow* parent, std::vector<Preset::Type> types, int mode = -1, std::string suffix = "");
     ~SavePresetDialog();
 
     void AddItem(Preset::Type type, const std::string& suffix);
