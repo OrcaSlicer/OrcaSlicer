@@ -2206,7 +2206,14 @@ void GUI_App::show_network_plugin_download_dialog(bool is_update)
         break;
 
     case NetworkPluginDownloadDialog::RESULT_DONT_ASK:
-        app_config->set_network_update_prompt_disabled(true);
+        if (mode == NetworkPluginDownloadDialog::Mode::UpdateAvailable) {
+            app_config->set_network_update_prompt_disabled(true);
+        } else {
+            // "Don't Ask Again" on the missing or corrupted plug-in prompt: the same as unticking
+            // Preferences > Online > "Enable Bambu network plug-in", so the next start does not ask.
+            app_config->set_bool("installed_networking", false);
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Bambu network plug-in turned off from the download prompt";
+        }
         app_config->save();
         break;
 
