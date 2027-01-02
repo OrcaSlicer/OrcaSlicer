@@ -991,6 +991,45 @@ TEST_CASE("An exported G-code's settings load back as the settings it was sliced
     CHECK(bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value == mode);
 }
 
+// The Creality Print touchscreen lists, and checks against the loaded spools, only the filaments named in
+// default_filament_type, and reads that key only from files whose generator line names Creality_Print.
+TEST_CASE("A Creality Print printer's G-code names only the filaments the print uses", "[GCode]")
+{
+    const bool creality_agent = GENERATE(true, false);
+    DYNAMIC_SECTION("printer_agent crealityprint " << creality_agent) {
+        // Two filaments; everything prints with filament 2.
+        DynamicPrintConfig config = Test::multifilament_config(2, {
+            {"printer_agent", creality_agent ? "crealityprint" : ""},
+            {"filament_self_index", "1,2"},
+            {"filament_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+            {"enable_prime_tower", 0},
+            {"filament_type", "PLA;TPU"},
+            {"filament_colour", "#FF0000;#00FF00"},
+            {"sparse_infill_filament_id", 2},
+            {"internal_solid_filament_id", 2},
+            {"top_surface_filament_id", 2},
+            {"bottom_surface_filament_id", 2},
+            {"outer_wall_filament_id", 2},
+            {"inner_wall_filament_id", 2},
+            {"skirt_loops", 0},
+            {"brim_type", "no_brim"},
+        });
+        const std::string gcode = Test::slice({Test::cube(20)}, config);
+        const size_t types_pos = gcode.find("; default_filament_type = ");
+        if (creality_agent) {
+            CHECK(gcode.find("(Creality_Print compatible) on ") != std::string::npos);
+            REQUIRE(types_pos != std::string::npos);
+            CHECK(gcode.find("; default_filament_type = ;TPU\n") == types_pos);
+            CHECK(gcode.find("; default_filament_colour = ;#00FF00\n") != std::string::npos);
+            // The screen reads the key only ahead of filament_type, its alphabetical place.
+            CHECK(types_pos < gcode.find("; filament_type = "));
+        } else {
+            CHECK(gcode.find("Creality_Print") == std::string::npos);
+            CHECK(types_pos == std::string::npos);
+        }
+    }
+}
+
 TEST_CASE("A printer with no asset packs writes no plugin keys to the config block", "[GCode]")
 {
     DynamicPrintConfig config = Test::multifilament_config(1);
