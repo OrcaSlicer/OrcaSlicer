@@ -11667,10 +11667,12 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
                     m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICE_FAILED;
             }
             else {
+                // A plate with only unprintable objects is not a failed plate.
+                const bool nothing_to_slice = is_empty || plate_list.get_plate(i)->is_all_instances_unprintable();
                 // A plate using a mixed filament whose components are broken cannot be sliced,
                 // so surface that on the plate toolbar the same way an unsliceable plate is.
-                if ((!is_empty && !can_slice) || (plate_list.get_plate(i)->has_printable_instances() && !plate_list.get_plate(i)->can_slice())
-                    || wxGetApp().plater()->sidebar().has_broken_mixed_filament(plate_list.get_plate(i)))
+                if (!nothing_to_slice &&
+                    (!can_slice || wxGetApp().plater()->sidebar().has_broken_mixed_filament(plate_list.get_plate(i))))
                     m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICE_FAILED;
                 else {
                     if (plate_list.get_plate(i)->get_slicing_percent() < 0.0f)
@@ -11869,7 +11871,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
             float bar_total_perc_pos    = all_plates_stats_item->percent * (bar_size.x / 100.0f);
             int   current_slicing_plate = 0;
             if (m_process->running()) {
-                for (int i = 0; i < total_plates_cnt; i++) {
+                for (int i = 0; i < m_sel_plate_toolbar.m_items.size(); i++) {
                     if (m_sel_plate_toolbar.m_items[i]->slice_state == IMToolbarItem::SliceState::SLICING) {
                         current_slicing_plate = i;
                         bar_current_perc_pos  = m_sel_plate_toolbar.m_items[i]->percent * (bar_size.x / total_plates_cnt / 100.0f);
@@ -11912,7 +11914,8 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
 
         auto current_plate = plate_list.get_plate(i);
         bool can_slice     = current_plate->can_slice();
-        bool is_empty      = current_plate->empty();
+        // Treat a plate with only unprintable objects as empty.
+        bool is_empty      = current_plate->empty() || current_plate->is_all_instances_unprintable();
 
         // draw image
         ImVec2 button_start_pos = ImGui::GetCursorScreenPos();
