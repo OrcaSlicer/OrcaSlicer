@@ -6,6 +6,7 @@
 #include <wx/chartype.h>
 #include <wx/bitmap.h>
 #include <wx/dataview.h>
+#include <wx/event.h>
 #include <wx/setup.h>
 #include <wx/object.h>
 #include <wx/string.h>
@@ -161,6 +162,16 @@ public:
     virtual bool Render(wxRect cell, wxDC* dc, int state) override;
     virtual wxSize GetSize() const override;
 
+    bool ActivateCell(const wxRect&, wxDataViewModel*, const wxDataViewItem& item,
+                      unsigned int, const wxMouseEvent*) override
+    {
+        if (!activate_cell)
+            return false;
+        activate_cell(item);
+        return true;
+    }
+    void set_activate_cell_function(std::function<void(const wxDataViewItem&)> fn) { activate_cell = fn; }
+
     bool        HasEditorCtrl() const override { return true; }
     wxWindow*   CreateEditorCtrl(wxWindow* parent, wxRect labelRect, const wxVariant& value) override;
     bool        GetValueFromEditorCtrl(wxWindow* ctrl, wxVariant& value) override;
@@ -174,6 +185,7 @@ private:
     std::function<bool()>   can_create_editor_ctrl  { nullptr };
     std::function<int()>    get_default_extruder_idx{ nullptr };
     std::function<bool()>   has_default_extruder{ nullptr };
+    std::function<void(const wxDataViewItem&)> activate_cell;
 };
 
 
