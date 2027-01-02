@@ -4259,37 +4259,23 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
             m_cur_image_bed_type = pm->image_bed_type;
         }
     }
-    if (m_last_combo_bedtype_count != 0 && pm) {
-        auto cur_count = (int) BedType::btCount - 1 - pm->not_support_bed_types.size();
-        if (cur_count == m_last_combo_bedtype_count) {//no change
-            return false;
-        }
-    }
-    const ConfigOptionDef *bed_type_def = print_config_def.get("curr_bed_type");
-    p->combo_printer_bed->Clear();
-    m_cur_combox_bed_types.clear();
-    if (pm &&bed_type_def && bed_type_def->enum_keys_map) {
-        int index = 0;
-        for (auto item : bed_type_def->enum_labels) {
-            index++;
-            bool find = std::find(pm->not_support_bed_types.begin(), pm->not_support_bed_types.end(), item) != pm->not_support_bed_types.end();
-            if (find) {
-                continue;
-            }
-            m_cur_combox_bed_types.emplace_back(BedType(index));//BedType //btPC =1
-            p->combo_printer_bed->AppendString(_L(item));
-        }
-    }
-    else {
+    if (!pm)
         m_cur_image_bed_type = "";
-        int index = 0;
-        for (auto item : bed_type_def->enum_labels) {
-            index++;
-            m_cur_combox_bed_types.emplace_back(BedType(index)); // BedType //btPC =1
-            p->combo_printer_bed->AppendString(_L(item));
-        }
+    const ConfigOptionDef *bed_type_def = print_config_def.get("curr_bed_type");
+    std::vector<BedType> bed_types;
+    int index = 0;
+    for (const std::string &label : bed_type_def->enum_labels) {
+        index++;
+        if (!pm || std::find(pm->not_support_bed_types.begin(), pm->not_support_bed_types.end(), label) == pm->not_support_bed_types.end())
+            bed_types.push_back(BedType(index)); // btPC = 1
     }
-    m_last_combo_bedtype_count = p->combo_printer_bed->GetCount();
+    if (bed_types == m_cur_combox_bed_types)
+        return false;
+
+    m_cur_combox_bed_types = std::move(bed_types);
+    p->combo_printer_bed->Clear();
+    for (BedType bed_type : m_cur_combox_bed_types)
+        p->combo_printer_bed->AppendString(_L(bed_type_def->enum_labels[bed_type - 1]));
     if (!is_sidebar_init) {
         p->plater->get_partplate_list().check_all_plate_local_bed_type(m_cur_combox_bed_types);
     }
