@@ -420,6 +420,16 @@ static wxIcon main_frame_icon(GUI_App::EAppMode app_mode)
 #define BORDERLESS_FRAME_STYLE (wxMINIMIZE_BOX | wxMAXIMIZE_BOX | wxCLOSE_BOX)
 #endif
 
+// With a caption the desktop draws the frame: title bar, window buttons and resize borders.
+static long main_frame_style()
+{
+#ifdef __WXGTK__
+    if (wxGetApp().app_config->get_bool("use_system_titlebar"))
+        return wxDEFAULT_FRAME_STYLE;
+#endif
+    return BORDERLESS_FRAME_STYLE;
+}
+
 wxDEFINE_EVENT(EVT_SYNC_CLOUD_PRESET,     SimpleEvent);
 
 MainFrame::~MainFrame()
@@ -429,7 +439,7 @@ MainFrame::~MainFrame()
 }
 
 MainFrame::MainFrame() :
-DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_STYLE, "mainframe")
+DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, main_frame_style(), "mainframe")
     , m_plugin_pages(std::make_unique<PluginPages>())
     , m_printhost_queue_dlg(new PrintHostQueueDialog(this))
     // BBS
@@ -443,11 +453,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 #endif
 
 #ifdef __WXGTK__
-    m_gdkDecor = 0;
+    if (!has_system_titlebar()) {
+        m_gdkDecor = 0;
 
-    m_edge_bottom = new ResizeEdgePanel(this, ResizeEdgePanel::Bottom);
-    m_edge_left   = new ResizeEdgePanel(this, ResizeEdgePanel::Left);
-    m_edge_right  = new ResizeEdgePanel(this, ResizeEdgePanel::Right);
+        m_edge_bottom = new ResizeEdgePanel(this, ResizeEdgePanel::Bottom);
+        m_edge_left   = new ResizeEdgePanel(this, ResizeEdgePanel::Left);
+        m_edge_right  = new ResizeEdgePanel(this, ResizeEdgePanel::Right);
+    }
 #endif
 
 #ifdef __WXMSW__
@@ -487,7 +499,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     wxGetApp().update_fonts(this);
 
 #ifndef __APPLE__
-    m_topbar         = new BBLTopbar(this);
+    m_topbar         = new BBLTopbar(this, !has_system_titlebar());
 #else
     auto panel_topbar = new wxPanel(this, wxID_ANY);
     panel_topbar->SetBackgroundColour(wxColour(38, 46, 48));
@@ -625,6 +637,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         Layout();
 #ifdef __WXGTK__
         update_edge_panels();
+        // GTK drops a resize request made below a widget that already waits for one. Ask from the top, or a page shown
+        // while the window gets its first size, such as the Home web view, stays at 1x1 pixels.
+        if (has_system_titlebar())
+            gtk_widget_queue_resize(m_wxwindow);
 #endif
         wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_NOTICE_CHILDE_SIZE_CHANGED));
 
@@ -666,7 +682,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
     wxSizer* sizer = new wxBoxSizer(wxVERTICAL);
 #ifndef __APPLE__
-     sizer->Add(m_topbar, 0, wxEXPAND);
+    if (!has_system_titlebar()) // else it sits in the tab row
+        sizer->Add(m_topbar, 0, wxEXPAND);
 #else
      sizer->Add(panel_topbar, 0, wxEXPAND);
 #endif // __WINDOWS__
@@ -1605,6 +1622,10 @@ void MainFrame::init_tabpanel() {
 #ifndef __WXOSX__ // Don't call SetFont under OSX to avoid name cutting in ObjectList
     m_tabpanel->SetFont(Slic3r::GUI::wxGetApp().normal_font());
 #endif
+#ifndef __APPLE__
+    if (has_system_titlebar())
+        m_tabpanel->GetBtnsListCtrl()->SetLeadingControl(m_topbar);
+#endif
     m_tabpanel->Hide();
     m_settings_dialog.set_tabpanel(m_tabpanel);
 
@@ -1911,30 +1932,33 @@ void MainFrame::fit_tab_labels()
     update_filament_group_btn(m_slice_btn->IsShown());
 
     // Restore all
+#ifndef __APPLE__
+    m_topbar->ShowLabels(true);
+#endif
     for (size_t i = 1; i < count; ++i)
         ctrl->SetCompact(i, false);
     m_tabpanel->Refresh();
     Layout();
 
-    // The side tools start at the REC pill while it shows, else at the filament grouping button, else at the slice button's dropdown.
-    const wxWindow* side = m_slice_option_btn;
-    if (m_filament_group_btn->IsShown())
-        side = m_filament_group_btn;
-    if (m_recording->IsShown())
-        side = m_recording;
+    // Measured by what the row needs, not by where its parts are: a row that is too narrow squeezes the last ones to nothing.
+    auto fits = [this, ctrl] { return ctrl->GetSizer()->CalcMin().GetWidth() + FromDIP(15) < ctrl->GetClientSize().GetWidth(); };
 
     // Compact (last to first)
-    for (size_t i = count - 1; i >= 1; --i) {
-        int right = ScreenToClient(side->ClientToScreen({})).x;
-        int left  = sizer->GetSize().GetWidth();
-        // The overflow button sits between the tab buttons and the side tools, so it is not free space.
-        if (const wxWindow* overflow = ctrl->GetOverflowButton())
-            left += overflow->GetSize().GetWidth();
-        if (right - left - FromDIP(15) > 0) return;
+    for (int i = count - 1; i >= 1; --i) {
+        if (fits())
+            return;
         ctrl->SetCompact(i, true);
         m_tabpanel->Refresh();
         Layout();
     }
+
+#ifndef __APPLE__
+    // In the tab row, the top bar gives up its labels too.
+    if (has_system_titlebar() && !fits()) {
+        m_topbar->ShowLabels(false);
+        ctrl->Layout();
+    }
+#endif
 }
 
 bool MainFrame::preview_only_hint()

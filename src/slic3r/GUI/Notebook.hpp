@@ -57,6 +57,8 @@ public:
     // ORCA: a companion widget shown right after the tab buttons (before any side_tools), e.g.
     // an overflow indicator. Pass nullptr to remove it; ownership stays with the caller.
     void SetOverflowButton(wxWindow* button);
+    // ORCA: moves `control` into the row, before the tab buttons.
+    void SetLeadingControl(wxWindow* control);
     wxWindow* GetOverflowButton() const { return m_overflow_button; }
 
 private:
@@ -70,6 +72,7 @@ private:
     std::vector<wxString>           m_pageLabels; // ORCA
     std::vector<std::string>        m_pageIcons;  // ORCA: resource icon name per page, plugin pages empty
     wxWindow*                       m_overflow_button{nullptr}; // ORCA
+    wxWindow*                       m_leading_control{nullptr}; // ORCA
     wxPanel*                        m_bottom_border{nullptr}; // ORCA
 };
 

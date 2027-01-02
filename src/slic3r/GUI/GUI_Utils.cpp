@@ -208,7 +208,21 @@ void on_window_geometry(wxTopLevelWindow *tlw, std::function<void()> callback)
     tlw->Bind(wxEVT_SHOW, [=](wxShowEvent &evt) {
         // On Linux, the geometry is only available after wxEVT_SHOW + CallAfter
         // cf. https://groups.google.com/forum/?pli=1#!topic/wx-users/fERSXdpVwAI
-        tlw->CallAfter([=]() { callback(); });
+        tlw->CallAfter([=]() {
+            // On X11 the window can still be a pixel high here, until GTK gives it its size.
+            // Re-applying that size would shrink the window to its minimum.
+            if (tlw->GetClientSize().GetHeight() > 1) {
+                callback();
+                return;
+            }
+            tlw->Bind(wxEVT_SIZE, [=, done = false](wxSizeEvent &size_evt) mutable {
+                size_evt.Skip();
+                if (!done && tlw->GetClientSize().GetHeight() > 1) {
+                    done = true;
+                    tlw->CallAfter([=]() { callback(); });
+                }
+            });
+        });
         evt.Skip();
     });
 #elif defined __APPLE__

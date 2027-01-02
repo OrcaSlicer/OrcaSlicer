@@ -1600,7 +1600,7 @@ TEST_CASE("the rows the Preferences dialog marks as needing a restart are flagge
     expected.insert("enable_cad_feature");
 #endif
 #ifdef __linux__
-    expected.insert({"window_buttons_on_left", "prefer_discrete_gpu"});
+    expected.insert({"use_system_titlebar", "window_buttons_on_left", "prefer_discrete_gpu"});
 #endif
     CHECK(flagged == expected);
     // Each is a value a call may write.

@@ -224,14 +224,9 @@ void BBLTopbarArt::DrawButton(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& i
     }
 }
 
-BBLTopbar::BBLTopbar(wxFrame* parent) 
+BBLTopbar::BBLTopbar(wxFrame* parent, bool is_titlebar)
     : wxAuiToolBar(parent, ID_TOOL_BAR, wxDefaultPosition, wxDefaultSize, wxAUI_TB_TEXT | wxAUI_TB_HORZ_TEXT)
-{ 
-    Init(parent);
-}
-
-BBLTopbar::BBLTopbar(wxWindow* pwin, wxFrame* parent)
-    : wxAuiToolBar(pwin, ID_TOOL_BAR, wxDefaultPosition, wxDefaultSize, wxAUI_TB_TEXT | wxAUI_TB_HORZ_TEXT) 
+    , m_is_titlebar(is_titlebar)
 { 
     Init(parent);
 }
@@ -247,7 +242,7 @@ void BBLTopbar::Init(wxFrame* parent)
     bool window_btns_on_left = false;
 
 #ifdef __linux__
-    window_btns_on_left = wxGetApp().app_config->get("window_buttons_on_left")  == "true";
+    window_btns_on_left = m_is_titlebar && wxGetApp().app_config->get("window_buttons_on_left")  == "true";
 
     if(window_btns_on_left){
         wxBitmap close_bitmap = create_scaled_bitmap("topbar_close", nullptr, TOPBAR_ICON_SIZE);
@@ -325,15 +320,19 @@ void BBLTopbar::Init(wxFrame* parent)
     m_calib_item                   = this->AddTool(ID_CALIB, _L("Calibration"), calib_bitmap);
     m_calib_item->SetDisabledBitmap(calib_bitmap_inactive);
 
-    this->AddSpacer(FromDIP(25));
-    //this->AddStretchSpacer(1);
+    if (m_is_titlebar) {
+        this->AddSpacer(FromDIP(25));
+        //this->AddStretchSpacer(1);
 
-    m_title_ctrl = new CenteredTitle(this);
-    m_title_ctrl->SetFont(Label::Body_12);
-    wxAuiToolBarItem* title_item = this->AddControl(m_title_ctrl, "");
-    title_item->SetProportion(1); 
+        m_title_ctrl = new CenteredTitle(this);
+        m_title_ctrl->SetFont(Label::Body_12);
+        wxAuiToolBarItem* title_item = this->AddControl(m_title_ctrl, "");
+        title_item->SetProportion(1);
 
-    this->AddSpacer(FromDIP(25));
+        this->AddSpacer(FromDIP(25));
+    } else {
+        this->AddSpacer(FromDIP(10));
+    }
     //this->AddStretchSpacer(1);
 
     //this->EnableTool(m_publish_item->GetId(), false);
@@ -347,7 +346,7 @@ void BBLTopbar::Init(wxFrame* parent)
     //this->AddSeparator();
     //this->AddSpacer(FromDIP(4));
 
-    if(!window_btns_on_left){
+    if(m_is_titlebar && !window_btns_on_left){
     wxBitmap iconize_bitmap = create_scaled_bitmap("topbar_min", nullptr, TOPBAR_ICON_SIZE);
     wxAuiToolBarItem* iconize_btn = this->AddTool(wxID_ICONIZE_FRAME, "", iconize_bitmap);
 
@@ -475,6 +474,16 @@ void BBLTopbar::ShowCalibrationButton(bool show)
     Refresh();
 }
 
+void BBLTopbar::ShowLabels(bool show)
+{
+    if (m_labels_shown == show)
+        return;
+    m_labels_shown = show;
+    SetToolLabel(ID_TOP_FILE_MENU, show ? _L("File") : wxString());
+    SetToolLabel(ID_CALIB, show ? _L("Calibration") : wxString());
+    Realize();
+}
+
 void BBLTopbar::OnModelStoreClicked(wxAuiToolBarEvent& event)
 {
     //GUI::wxGetApp().load_url(wxString(wxGetApp().app_config->get_web_host_url() + MODEL_STORE_URL));
@@ -514,12 +523,14 @@ void BBLTopbar::SetTitle(wxString title)
 
 void BBLTopbar::SetMaximizedSize()
 {
-    maximize_btn->SetBitmap(maximize_bitmap);
+    if (maximize_btn)
+        maximize_btn->SetBitmap(maximize_bitmap);
 }
 
 void BBLTopbar::SetWindowSize()
 {
-    maximize_btn->SetBitmap(window_bitmap);
+    if (maximize_btn)
+        maximize_btn->SetBitmap(window_bitmap);
 }
 
 void BBLTopbar::UpdateToolbarWidth(int width)
@@ -564,6 +575,11 @@ void BBLTopbar::Rescale() {
     /*item = this->FindTool(ID_MODEL_STORE);
     item->SetBitmap(create_scaled_bitmap("topbar_store", this, TOPBAR_ICON_SIZE));
     */
+
+    if (!m_is_titlebar) {
+        Realize();
+        return;
+    }
 
     item = this->FindTool(wxID_ICONIZE_FRAME);
     item->SetBitmap(create_scaled_bitmap("topbar_min", this, TOPBAR_ICON_SIZE));
@@ -623,7 +639,7 @@ void BBLTopbar::OnMouseLeftDClock(wxMouseEvent& mouse)
     wxPoint mouse_pos = this->ClientToScreen(mouse.GetPosition());
     wxAuiToolBarItem* item = this->FindToolByPosition(mouse.GetX(), mouse.GetY());
     // check whether mouse is not on any tool item
-    if (item != NULL && item->GetWindow() != m_title_ctrl) {
+    if (item != NULL && !is_title(*item)) {
         ProcessToolClick(mouse);
         return;
     }
@@ -634,6 +650,12 @@ void BBLTopbar::OnMouseLeftDClock(wxMouseEvent& mouse)
 
     wxAuiToolBarEvent evt;
     OnFullScreen(evt);
+}
+
+bool BBLTopbar::is_title(wxAuiToolBarItem& item) const
+{
+    // Buttons have no window either, so without a title nothing may match.
+    return m_title_ctrl != nullptr && item.GetWindow() == m_title_ctrl;
 }
 
 void BBLTopbar::ProcessToolClick(wxMouseEvent& event)
@@ -647,7 +669,7 @@ void BBLTopbar::ProcessToolClick(wxMouseEvent& event)
 void BBLTopbar::PopupToolMenu(int tool_id, wxMenu& menu)
 {
     SetToolSticky(tool_id, true);
-    popup_menu(*GetParent(), menu, wxPoint(GetToolRect(tool_id).GetLeft(), GetSize().GetHeight() - 2));
+    popup_menu(*GetParent(), menu, GetPosition() + wxPoint(GetToolRect(tool_id).GetLeft(), GetSize().GetHeight() - 2));
     // make sure the button is "un-stuck"
     SetToolSticky(tool_id, false);
 
@@ -686,7 +708,7 @@ void BBLTopbar::OnMouseLeftDown(wxMouseEvent& event)
     wxAuiToolBarItem* item = this->FindToolByPosition(event.GetX(), event.GetY());
     m_delta = mouse_pos - frame_pos;
 
-    if (item == NULL || item->GetWindow() == m_title_ctrl)
+    if (item == NULL || is_title(*item))
     {
 #ifdef __WXMSW__
         CaptureMouse();
@@ -805,7 +827,7 @@ WXLRESULT BBLTopbar::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam
         m_last_mouse_position = ScreenToClient({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
 
         wxAuiToolBarItem* item = this->FindToolByCurrentPosition();
-        if (item != NULL && item->GetWindow() != m_title_ctrl) {
+        if (item != NULL && !is_title(*item)) {
             break;
         }
 
