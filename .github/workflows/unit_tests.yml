@@ -69,6 +69,8 @@ jobs:
       - name: Unpackage and Run Unit Tests
         timeout-minutes: 20
         shell: bash
+        env:
+          CTEST_OUTPUT_ON_FAILURE: 1
         run: |
           tar -xf build_tests.tar
           # Every platform builds with a multi-config generator (build_linux.sh uses Ninja

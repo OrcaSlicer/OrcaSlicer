@@ -34,21 +34,21 @@ git -C <main checkout> worktree add -b test-speed/<slug> <worktree> <upstream>/m
 Commit locally on that branch. Don't push, open a PR or post anything.
 
 **Dependencies.** A new worktree has no dependency build. Reuse the main checkout's instead of building them
-again. On Windows, pass `--deps-dir <main checkout>/deps/build-clang` to `build_win.bat` (the tree that
-`-l` builds). On Linux and macOS, link the main checkout's `deps/build` into the worktree
+again. On Windows, pass `-DepsDir <main checkout>/deps/build-clang` to `build_win.ps1` (the tree that
+`-ClangCl` builds). On Linux and macOS, link the main checkout's `deps/build` into the worktree
 (`ln -s <main checkout>/deps/build <worktree>/deps/build`).
 
 **Building.** Build Release with tests on, without running them:
-- Windows: `<worktree>\build_win.bat -s -l -x --cache ccache --tests --deps-dir <deps>`. Run it from
-  PowerShell or cmd, not Git Bash, and call it by its full path.
+- Windows: `<worktree>\build_win.ps1 -Slicer -ClangCl -Ninja -Cache ccache -Tests -DepsDir <deps>`. Run it from
+  PowerShell (or `powershell -File` from cmd), not Git Bash, and call it by its full path.
 - macOS: `ORCA_TESTS_BUILD_ONLY=1 ./build_release_macos.sh -s -a arm64 -T` (`-a x86_64` on an Intel Mac).
 - Linux: `./build_linux.sh -t`
 
 Then rebuild only your suite while you iterate:
-- Windows: the same command plus `--no-configure --no-gettext --slicer-target <suite>_tests`.
+- Windows: the same command plus `-NoConfigure -Target <suite>_tests`.
 - macOS and Linux: `cmake --build <build dir> --config Release --target <suite>_tests`.
 
-Don't use a mode that runs every test one after another, such as `build_win.bat --run-tests`. It takes many
+Don't use a mode that runs every test one after another, such as `build_win.ps1 -RunTests`. It takes many
 times longer than `ctest -j`.
 
 Other builds may share this machine. Before every build, check that none is running. On Linux and macOS

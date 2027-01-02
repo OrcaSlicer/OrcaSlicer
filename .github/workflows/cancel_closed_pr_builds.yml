@@ -20,6 +20,7 @@ jobs:
     steps:
       - run: echo "Joined concurrency group build-all-pull_request-${{ github.event.pull_request.number }}."
   cancel_optional:
+    name: Cancel optional ${{ matrix.build }}
     # The same for the builds of build_optional.yml, which keep a group each.
     strategy:
       matrix:
@@ -34,3 +35,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: echo "Joined concurrency group build-optional-${{ matrix.build }}-${{ github.event.pull_request.number }}."
+  delete_caches:
+    name: Delete the pull request's caches
+    # Nothing can restore these again: the merge ref disappears with the pull
+    # request, and reopening it reuses the ref but never the run ids the keys
+    # carry. They would otherwise count against the repository cache budget, at
+    # the default 10 GB mostly at the expense of the branch the build needs.
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the caches of the pull request's refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for ref in "refs/pull/${{ github.event.pull_request.number }}/merge" \
+                     "refs/pull/${{ github.event.pull_request.number }}/head"; do
+            ids=$(gh cache list --ref "$ref" --limit 1000 --json id --jq '.[].id') || continue
+            for id in $ids; do
+              gh cache delete "$id" || echo "Could not delete cache $id on $ref."
+            done
+          done

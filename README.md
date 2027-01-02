@@ -191,6 +191,29 @@ All updated build instructions for Windows, macOS, and Linux are now available o
 
 Please refer to the wiki to ensure you're following the latest and most accurate steps for your platform.
 
+## Building on Windows with `build_win.ps1`
+
+`build_win.ps1` builds the slicer with clang-cl and Ninja, and uses ccache when it is on `PATH`. It needs Visual Studio with the "Desktop development with C++" workload and Git; ccache is optional (`winget install ccache`).
+
+```powershell
+.\build_win.ps1            # build the slicer
+.\build_win.ps1 -Deps      # build the dependencies only
+.\build_win.ps1 -Clean     # start the slicer tree over, keep the cached dependencies
+.\build_win.ps1 -Launch    # build, then start the app
+.\build_win.ps1 -RunTests  # build, then run the unit tests
+.\build_win.ps1 -Installer # package the build into an NSIS installer
+.\build_win.ps1 -Help      # every option, including the MSVC and Debug builds
+```
+
+On a new machine, `-InstallDeps` installs CMake, Ninja, Perl and Git with WinGet, and `-InstallVs buildtools` (or `ide`) adds Visual Studio with the components the build needs.
+
+A full clang-cl + Ninja build takes about 70 minutes on a GitHub Windows runner, against about 110 for MSVC with MSBuild, and a warm ccache brings it down to about 15.
+
+| Problem | Fix |
+|---|---|
+| `clang-cl not found` | Install "C++ Clang tools for Windows" in the Visual Studio Installer |
+| `Strawberry Perl missing` | The script downloads a portable copy |
+
 # Klipper Note
 
 If you're running Klipper, it's recommended to add the following configuration to your `printer.cfg` file.

@@ -104,7 +104,7 @@ Read every report yourself before you accept a branch. Problems this process has
 2. Make one branch from current upstream main and `git cherry-pick -x` each branch's commits onto it.
 3. Build with tests and run every suite the way CI does, then repeat to catch flaky tests. The test
    directory is `build/tests` on Linux, `build/arm64/tests` on macOS (`build/x86_64/tests` on an Intel
-   Mac), and `build-clang/tests` for a `build_win.bat -l -x` build on Windows. CI runs
+   Mac), and `build-clang/tests` for a `build_win.ps1 -ClangCl -Ninja` build on Windows. CI runs
    `scripts/run_unit_tests.sh <test dir> Release`, which also sets up the display and session bus on
    Linux; use it there.
    ```
