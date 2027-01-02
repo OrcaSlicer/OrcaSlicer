@@ -45,6 +45,7 @@
 #include "PreviewFrameRateMonitor.hpp"
 #include "IMToolbar.hpp"
 #include "slic3r/GUI/3DBed.hpp"
+#include "slic3r/GUI/TouchpadInput.hpp"
 #include "libslic3r/Slicing.hpp"
 
 #include <float.h>
@@ -883,6 +884,15 @@ private:
     std::array<unsigned int, 2> m_old_size{ 0, 0 };
 
     bool m_is_touchpad_navigation{ false };
+    // What a two-finger slide does, without and with Shift.
+    ETouchpadSlide m_touchpad_slide_action{ ETouchpadSlide::Pan };
+    ETouchpadSlide m_touchpad_shift_slide_action{ ETouchpadSlide::Rotate };
+    // What the current slide does, which its momentum continues.
+    ETouchpadSlide m_touchpad_slide{ ETouchpadSlide::Zoom };
+    bool m_touchpad_input_acquired{ false };
+#ifdef __WXMSW__
+    std::unique_ptr<TouchpadGestures> m_touchpad_gestures;
+#endif
     // Screen is only refreshed from the OnIdle handler if it is dirty.
     bool m_dirty;
     // A frame is needed, and only for the overlay.
@@ -1503,7 +1513,7 @@ public:
     void force_set_focus();
 
     enum class MouseButton { None, Left, Middle, Right };
-    enum class MouseAction { None, Pan, Rotation };
+    enum class MouseAction { None, Pan, Rotation, Select };
     bool clicked_button_matches_action(const wxMouseEvent& evt, MouseAction action, const std::map<MouseButton, MouseAction>& mappings) const;
     bool is_camera_rotate(const wxMouseEvent& evt, const std::map<MouseButton, MouseAction>& mappings) const;
     bool is_camera_pan(const wxMouseEvent& evt, const std::map<MouseButton, MouseAction>& mappings) const;
@@ -1683,6 +1693,10 @@ public:
     void set_imgui_scaling();
 
 private:
+    // The button whose drag selects by rectangle, as its preference says, and whether that drag is yet to pass the threshold.
+    MouseButton m_rectangle_selection_button{ MouseButton::None };
+    bool m_rectangle_selection_pending{ false };
+
     bool _is_shown_on_screen() const;
 
     void _update_slice_error_status();
@@ -1855,6 +1869,17 @@ private:
     // Orca: These helpers keep clipping, orbit pivots, and perspective-pan depth selection consistent.
     ClippingPlane get_raycaster_clipping_plane() const;
     bool is_bed_visible() const;
+    void update_navigation_preferences();
+#ifdef __APPLE__
+    // Whether slides zoom, and pan with Shift, which the view and on_mouse_wheel() do by themselves.
+    bool has_native_touchpad_slides() const;
+#endif
+    // Does what the preferences set for a two-finger slide. False if the event is left to zoom.
+    bool navigate_by_touchpad_slide(const wxMouseEvent& evt);
+    // The orbit speed of touchpad drags and slides.
+    double touchpad_degrees_per_pixel() const;
+    // Orbits by a pointer movement in framebuffer pixels, around the usual pivot or what is at the center of the view.
+    void orbit_camera(const Vec2d& screen_delta, double degrees_per_pixel, bool around_view_center);
     std::optional<Vec3d> get_camera_orbit_target(ECameraNavigationType navigation_type) const;
     Vec3d get_camera_pan_anchor(Camera& camera, ECameraNavigationType navigation_type,
         const Vec2d& screen_position) const;

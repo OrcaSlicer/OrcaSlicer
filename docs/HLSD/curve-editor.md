@@ -150,10 +150,13 @@ zooms both axes around the pointer.
 wxWidgets reports the axis of a wheel event but not the device it came from, so the panel asks the
 platform:
 
-- **Windows:** the thread is registered as touchpad-capable and the source of the current input
-  message is read. This is used when Windows reports a Precision Touchpad among the pointer devices.
-  The registration is a single switch for the whole GUI thread, not for a window, so the panels
-  count their use of it and the last one to be destroyed switches it off.
+- **Windows:** a Precision Touchpad is followed by Direct Manipulation (`TouchpadGestures`, shared
+  with the 3D view), which hands the panel each scroll as a wheel event with its distance in pixels,
+  and each pinch as a Ctrl+wheel event. Other wheel messages are told apart by the source of the
+  current input message. That needs the GUI thread registered as touchpad-capable, which is done
+  when Windows reports a Precision Touchpad among the pointer devices. The registration covers the
+  whole thread, so the panels and the 3D view count their use of it and the last one to be
+  destroyed switches it off.
 - **macOS:** the scroll and momentum phases of the current AppKit event mark gesture scrolling
   (a gesture-capable mouse included), and its precise deltas are used so fractions are not lost.
 - **Linux (GTK 3.20 or newer):** the source device of the current GDK scroll event is checked. This

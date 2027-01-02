@@ -1,4 +1,5 @@
 #include "CurveEditorPanel.hpp"
+#include "TouchpadInput.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,57 +33,6 @@
 
 namespace Slic3r::GUI {
 namespace {
-
-#ifdef __WXMSW__
-bool register_touchpad_input(bool enabled)
-{
-    // Thread registration is required for GetCurrentInputMessageSource to
-    // distinguish a Precision Touchpad from a mouse. It is one switch for the
-    // whole GUI thread, not per window. Older Windows versions lack the API
-    // and retain the manual mode.
-    using RegisterTouchpad = BOOL (WINAPI*)(BOOL);
-    static const auto register_thread = reinterpret_cast<RegisterTouchpad>(
-        ::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "RegisterTouchpadCapableThread"));
-    return register_thread && register_thread(enabled ? TRUE : FALSE);
-}
-
-bool has_precision_touchpad()
-{
-    UINT32 count = 0;
-    if (!::GetPointerDevices(&count, nullptr) || count == 0) return false;
-    std::vector<POINTER_DEVICE_INFO> devices(count);
-    if (!::GetPointerDevices(&count, devices.data())) return false;
-    devices.resize(count);
-    return std::any_of(devices.begin(), devices.end(), [](const auto& device) {
-        // POINTER_DEVICE_TYPE_TOUCH_PAD is gated by the SDK target version.
-        return device.pointerDeviceType == static_cast<POINTER_DEVICE_TYPE>(4);
-    });
-}
-
-// Panels that rely on the thread's registration. All of them live on the GUI thread.
-int touchpad_input_users = 0;
-
-bool acquire_automatic_touchpad_input()
-{
-    if (touchpad_input_users == 0) {
-        if (!register_touchpad_input(true)) return false;
-        // A legacy driver can still report a touchpad as a mouse. Preserve the
-        // manual fallback unless Windows exposes an actual Precision Touchpad.
-        if (!has_precision_touchpad()) {
-            register_touchpad_input(false);
-            return false;
-        }
-    }
-    ++touchpad_input_users;
-    return true;
-}
-
-void release_automatic_touchpad_input()
-{
-    // Only the last panel switches the thread back: the others still read the input source.
-    if (--touchpad_input_users == 0) register_touchpad_input(false);
-}
-#endif
 
 #ifndef __WXOSX__
 constexpr int touch_gestures = wxTOUCH_PAN_GESTURES | wxTOUCH_ZOOM_GESTURE;
@@ -386,7 +336,8 @@ CurveEditorPanel::CurveEditorPanel(wxWindow* parent, const CurveEditorAppearance
         }
     });
 #ifdef __WXMSW__
-    m_automatic_touchpad_controls = acquire_automatic_touchpad_input();
+    m_automatic_touchpad_controls = acquire_touchpad_input();
+    m_touchpad_gestures = std::make_unique<TouchpadGestures>(*this);
 #elif defined(__WXOSX__)
     m_automatic_touchpad_controls = true;
 #elif defined(__WXGTK__)
@@ -408,7 +359,7 @@ CurveEditorPanel::~CurveEditorPanel()
     after_drag = {};
     finish_drag();
 #ifdef __WXMSW__
-    if (m_automatic_touchpad_controls) release_automatic_touchpad_input();
+    if (m_automatic_touchpad_controls) release_touchpad_input();
 #endif
 }
 
@@ -430,6 +381,7 @@ CurveEditorPanel::NativeScroll CurveEditorPanel::scroll_input([[maybe_unused]] b
     // keep both mappings without a manual mode switch. Magnification already uses
     // wxEVT_MAGNIFY where the backend supplies it.
 #ifdef __WXMSW__
+    if (const auto* gesture = TouchpadGestures::sending()) return {true, gesture->pixels};
     INPUT_MESSAGE_SOURCE source{};
     if (::GetCurrentInputMessageSource(&source) && source.deviceType != IMDT_UNAVAILABLE) {
         // IMDT_TOUCHPAD is absent from headers targeting Windows 7.

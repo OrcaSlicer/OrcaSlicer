@@ -24,6 +24,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/UpdateChannel.hpp"
 #include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/TouchpadInput.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/directory.hpp>
@@ -464,13 +465,23 @@ std::vector<Preference> build_table()
                {L("Zoom in towards the mouse pointer's position in the 3D view, rather than the 2D window center.")});
     t.checkbox("use_free_camera", L("Use free camera"), {L("If enabled, use free camera. If not enabled, use constrained camera.")});
     t.checkbox("reverse_mouse_wheel_zoom", L("Reverse mouse zoom"), {L("If enabled, reverses the direction of zoom with mouse wheel.")});
-    const Choices drag_actions = {{"0", L("None")}, {"1", L("Pan")}, {"2", L("Rotate")}};
+    t.section(kControl, L("Mouse buttons"));
+    const Choices drag_actions = {{"0", L("None")}, {"1", L("Pan")}, {"2", L("Rotate")}, {"3", L("Select")}};
     t.choice("left_mouse_drag_action", L("Left Mouse Drag"), drag_actions,
-             {L("Set the action that dragging the left mouse button should perform.")});
+             {L("Set the action that dragging the left mouse button should perform."),
+              L("Select: drag a rectangle from an empty spot to select the objects in it. Dragging an object still moves it.")});
     t.choice("middle_mouse_drag_action", L("Middle Mouse Drag"), drag_actions,
              {L("Set the action that dragging the middle mouse button should perform.")});
     t.choice("right_mouse_drag_action", L("Right Mouse Drag"), drag_actions,
              {L("Set the action that dragging the right mouse button should perform.")});
+    if (can_detect_touchpad()) {
+        t.section(kControl, L("Touchpad gestures"));
+        const Choices slide_actions = {{"0", L("None")}, {"1", L("Pan")}, {"2", L("Rotate")}, {"3", L("Zoom")}};
+        t.choice("touchpad_slide_action", L("Two-finger slide"), slide_actions,
+                 {L("Set the action that sliding two fingers on a touchpad should perform. A mouse wheel always zooms.")});
+        t.choice("touchpad_shift_slide_action", L("Shift + two-finger slide"), slide_actions,
+                 {L("Set the action that sliding two fingers on a touchpad with Shift held should perform.")});
+    }
 
     //// CONTROL > Infill rotation template
     t.section(kControl, L("Infill rotation template"));

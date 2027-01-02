@@ -61,6 +61,10 @@ if(APPLE)
     # Like the application, use the CXX compiler's .mm handling and CXX flags.
     target_sources(curve_editor_gui_tests PRIVATE "${ORCA_SOURCE_DIR}/src/slic3r/GUI/CurveEditorPanelMac.mm")
     target_link_libraries(curve_editor_gui_tests PRIVATE "-framework AppKit")
+elseif(WIN32)
+    # The panel reads the touchpad through these only on Windows.
+    target_sources(curve_editor_gui_tests PRIVATE "${ORCA_SOURCE_DIR}/src/slic3r/GUI/TouchpadGestures_win.cpp"
+        "${ORCA_SOURCE_DIR}/src/slic3r/GUI/TouchpadInput.cpp")
 elseif(UNIX)
     # The GTK version wxWidgets is built for (SLIC3R_GTK of the top-level project, 3 by default).
     set(_curve_gtk_version 3)

@@ -705,6 +705,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/TextureProjectorFrame.hpp
     GUI/TickCode.cpp
     GUI/TickCode.hpp
+    GUI/TouchpadInput.cpp
+    GUI/TouchpadInput.hpp
     GUI/TroubleshootDialog.cpp
     GUI/TroubleshootDialog.hpp
     GUI/UnsavedChangesDialog.cpp
@@ -1067,6 +1069,7 @@ if (WIN32)
             GUI/dark_mode.hpp
             GUI/dark_mode.cpp
             GUI/Mcp/ScreenCapture_win.cpp
+            GUI/TouchpadGestures_win.cpp
         )
 endif ()
 

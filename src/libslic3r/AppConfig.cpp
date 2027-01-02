@@ -297,6 +297,12 @@ void AppConfig::set_defaults()
     if (get("right_mouse_drag_action").empty())
         set("right_mouse_drag_action", "1");
 
+    if (get("touchpad_slide_action").empty())
+        set("touchpad_slide_action", "1");
+
+    if (get("touchpad_shift_slide_action").empty())
+        set("touchpad_shift_slide_action", "2");
+
     if (get("reverse_mouse_wheel_zoom").empty())
         set_bool("reverse_mouse_wheel_zoom", false);
 

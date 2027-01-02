@@ -8,6 +8,7 @@
 #import <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #import <Cocoa/Cocoa.h>
@@ -538,6 +539,29 @@ void initGestures(void * view,  wxEvtHandler * handler)
 {
     wxNSCustomOpenGLView * glView = (wxNSCustomOpenGLView *) view;
     [glView initGesturesWithHandler: handler];
+}
+
+std::optional<MacTrackpadScroll> mac_trackpad_scroll(void * view)
+{
+    NSEvent * event = NSApp.currentEvent;
+    if (event == nil || event.type != NSEventTypeScrollWheel || event.window != ((NSView *) view).window)
+        return std::nullopt;
+    // Some mice report precise deltas too, but only a touch surface has gesture phases.
+    const bool momentum = event.momentumPhase != NSEventPhaseNone;
+    if (!event.hasPreciseScrollingDeltas || (event.phase == NSEventPhaseNone && !momentum))
+        return std::nullopt;
+    const bool began = event.phase & (NSEventPhaseMayBegin | NSEventPhaseBegan);
+    return MacTrackpadScroll{ event.scrollingDeltaX, event.scrollingDeltaY, began, momentum };
+}
+
+bool mac_is_trackpad_drag(void * view)
+{
+    NSEvent * event = NSApp.currentEvent;
+    if (event == nil || event.window != ((NSView *) view).window)
+        return false;
+    const bool drag = event.type == NSEventTypeLeftMouseDragged || event.type == NSEventTypeRightMouseDragged ||
+                      event.type == NSEventTypeOtherMouseDragged;
+    return drag && event.subtype == NSEventSubtypeTouch;
 }
 
 }

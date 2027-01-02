@@ -11940,8 +11940,8 @@ bool DesignSketchTool::on_mouse_impl(wxMouseEvent& evt, GLCanvas3D& canvas)
             if (update_solid_hover(canvas, evt)) canvas.set_as_dirty();
             return false;
         }
-        const bool left_drag_sweeps =
-            evt.ShiftDown() || std::atoi(wxGetApp().app_config->get("left_mouse_drag_action").c_str()) == 0;
+        const int left_drag_action = std::atoi(wxGetApp().app_config->get("left_mouse_drag_action").c_str());
+        const bool left_drag_sweeps = evt.ShiftDown() || left_drag_action == 0 || left_drag_action == 3;
         if (evt.Dragging() && evt.LeftIsDown() && m_pick_pending && (left_drag_sweeps || m_rubber.is_dragging())) {
             if (!m_rubber.is_dragging()) {
                 if (std::max(std::abs(evt.GetX() - m_pick_press_x),

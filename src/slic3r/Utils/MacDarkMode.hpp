@@ -4,6 +4,7 @@
 #include <wx/event.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace Slic3r {
@@ -30,6 +31,18 @@ void keep_window_above(void * window, void * parent, bool keep);
 // Turns AppKit's window open and close animations off while the screens sleep. Called once, at startup.
 void pause_window_animations_while_screens_sleep();
 void initGestures(void * view,  wxEvtHandler * handler);
+// The trackpad scroll being handled, in points: positive moves the content right and down.
+struct MacTrackpadScroll
+{
+    double delta_x;
+    double delta_y;
+    bool   began;
+    bool   momentum;
+};
+// Nothing if the current event is not a scroll in the window of `view`, or comes from an ordinary mouse wheel.
+std::optional<MacTrackpadScroll> mac_trackpad_scroll(void * view);
+// Whether the current event is a drag in the window of `view`, with any button, made on a touch surface rather than with a mouse.
+bool mac_is_trackpad_drag(void * view);
 void openFolderForFile(wxString const & file);
 void StaticGroup_layoutBadge(void * group, void * badge);
 #endif
