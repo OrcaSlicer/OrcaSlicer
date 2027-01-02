@@ -33,6 +33,7 @@
 #include <wx/colour.h>
 #include <wx/defs.h>
 #include <wx/event.h>
+#include <wx/font.h>
 #include <wx/gdicmn.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
@@ -263,10 +264,10 @@ ProjectPresetsPanel::ProjectPresetsPanel(wxWindow* parent, const ProjectPresetNa
 
     auto* grid = new wxFlexGridSizer(3, FromDIP(6), FromDIP(12));
     grid->AddGrowableCol(2, 1);
-    const auto add_text = [this, grid](const wxString& text, const wxColour& color, int width = -1) {
+    const auto add_text = [this, grid](const wxString& text, const wxFont& font, int width = -1) {
         auto* label = new wxStaticText(this, wxID_ANY, text, wxDefaultPosition, wxDefaultSize, width < 0 ? 0 : wxST_ELLIPSIZE_END);
-        label->SetFont(Label::Body_13);
-        label->SetForegroundColour(color);
+        label->SetFont(font);
+        label->SetForegroundColour(wxColour("#363636"));
         if (width > 0) {
             label->SetMinSize(wxSize(FromDIP(width), -1));
             label->SetMaxSize(wxSize(FromDIP(width), -1));
@@ -274,21 +275,20 @@ ProjectPresetsPanel::ProjectPresetsPanel(wxWindow* parent, const ProjectPresetNa
         }
         grid->Add(label, 0, wxALIGN_CENTER_VERTICAL);
     };
-    const wxColour text("#363636"), faint("#6B6B6B");
-    const auto     add_choice = [this, grid](Choice& choice) {
+    const auto add_choice = [this, grid](Choice& choice) {
         choice.combo = new ::ComboBox(this, wxID_ANY, "", wxDefaultPosition, wxSize(FromDIP(260), -1), 0, nullptr, wxCB_READONLY);
         grid->Add(choice.combo, 1, wxEXPAND);
     };
-    constexpr int project_width = 210;
+    constexpr int project_width = 240;
 
     grid->AddSpacer(0);
-    add_text(_L("In the project"), faint);
-    add_text(_L("Open with"), faint);
-    add_text(_L("Printer"), text);
-    add_text(from_u8(project.printer), faint, project_width);
+    add_text(_L("Project preset"), Label::Head_14);
+    add_text(_L("Replace with"), Label::Head_14);
+    add_text(_L("Printer"), Label::Body_14);
+    add_text(from_u8(project.printer), Label::Body_14, project_width);
     add_choice(m_printer);
-    add_text(_L("Process"), text);
-    add_text(from_u8(project.process), faint, project_width);
+    add_text(_L("Process"), Label::Body_14);
+    add_text(from_u8(project.process), Label::Body_14, project_width);
     add_choice(m_process);
     m_filaments.resize(project.filaments.size());
     for (size_t idx = 0; idx < project.filaments.size(); ++idx) {
@@ -297,7 +297,7 @@ ProjectPresetsPanel::ProjectPresetsPanel(wxWindow* parent, const ProjectPresetNa
         auto* swatch = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
         m_swatches.push_back(swatch);
         grid->Add(swatch, 0, wxALIGN_CENTER_VERTICAL);
-        add_text(from_u8(project.filaments[idx].name), faint, project_width);
+        add_text(from_u8(project.filaments[idx].name), Label::Body_14, project_width);
         add_choice(m_filaments[idx]);
     }
     SetSizer(grid);
