@@ -8554,7 +8554,7 @@ msgstr ""
 msgid "Compare presets"
 msgstr ""
 
-msgid "View all objects' settings"
+msgid "View settings for all objects"
 msgstr ""
 
 msgid "Material settings"

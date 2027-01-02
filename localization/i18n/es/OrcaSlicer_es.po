@@ -9201,8 +9201,8 @@ msgstr "Visibilidad de la configuración de ciclos"
 msgid "Compare presets"
 msgstr "Comparar perfiles"
 
-msgid "View all objects' settings"
-msgstr "Ver todos los ajustes del objeto"
+msgid "View settings for all objects"
+msgstr "Ver los ajustes de todos los objetos"
 
 msgid "Material settings"
 msgstr "Configuración de Material"

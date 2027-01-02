@@ -9501,7 +9501,7 @@ msgstr "설정 표시 방식 순환"
 msgid "Compare presets"
 msgstr "사전 설정 비교"
 
-msgid "View all objects' settings"
+msgid "View settings for all objects"
 msgstr "모든 객체 설정 보기"
 
 msgid "Material settings"

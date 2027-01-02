@@ -9350,8 +9350,8 @@ msgstr "Ayar görünürlüğünü sırayla değiştir"
 msgid "Compare presets"
 msgstr "Ön ayarları karşılaştır"
 
-msgid "View all objects' settings"
-msgstr "Nesnenin tüm ayarları"
+msgid "View settings for all objects"
+msgstr "Tüm nesnelerin ayarları"
 
 msgid "Material settings"
 msgstr "Malzeme ayarları"
