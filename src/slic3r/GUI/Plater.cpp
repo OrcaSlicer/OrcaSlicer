@@ -13604,6 +13604,9 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
     //BBS: wish to reset all plates stats item selected state when back to View3D Tab
     preview->get_canvas3d()->reset_select_plate_toolbar_selection();
 
+    // On Wayland a canvas hidden while it holds the mouse keeps it, and then no window of the app gets clicks.
+    get_current_canvas3D()->end_mouse_drag();
+
     wxPanel* old_panel = current_panel;
 //#if BBL_HAS_FIRST_PAGE
     if (!old_panel) {
