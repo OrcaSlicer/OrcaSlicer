@@ -405,9 +405,9 @@
   bindValue(opacitySlider, (value) => model.setAlphaPercent(state, value));
   // The opacity slider takes the gradient bar's row while the opacity field or the slider is in
   // use: it opens when the field is clicked or focused, and closes on a click or focus elsewhere.
-  const thirdRow = byId("thirdRow"), alphaControls = byId("alphaControls");
+  const opacityBar = byId("opacitySliderBar"), alphaControls = byId("alphaControls");
   const inOpacityControls = (target) => target instanceof Element && target.closest("#alphaControls, #opacitySliderBar");
-  const setOpacitySliderOpen = (open) => thirdRow.classList.toggle("opacity-open", open);
+  const setOpacitySliderOpen = (open) => { opacityBar.classList.toggle("hidden", !open); gradientBar.classList.toggle("hidden", open); };
   for (const type of ["focusin", "click"]) alphaControls.addEventListener(type, () => setOpacitySliderOpen(true));
   for (const type of ["pointerdown", "focusin"])
     document.addEventListener(type, (event) => { if (!inOpacityControls(event.target)) setOpacitySliderOpen(false); });

@@ -95,6 +95,23 @@ test("Numeric channel and opacity edits clamp to their field bounds", options, a
   assert.equal((await page.evaluate(() => ColorPickerDialog.exportSelection())).colors[0].slice(-2), "00");
 });
 
+for (const gradient of [false, true]) {
+  test(`Opacity slider takes the gradient row while the opacity field is in use, gradient=${gradient}`, options, async t => {
+    const {page, ready, send} = await open(t); await send(init(ready, gradient, true));
+    const slider = page.locator("#opacitySlider"), gradientBar = page.locator("#gradientCtrlBar");
+    assert.equal(await slider.isVisible(), false);
+    await page.locator("#oValue").click();
+    assert.equal(await slider.isVisible(), true, "clicking the opacity field shows the slider");
+    assert.equal(await gradientBar.isVisible(), false);
+    await slider.fill("100");
+    assert.equal(await slider.isVisible(), true, "the slider stays open while it is used");
+    assert.equal(await page.locator("#oValue").inputValue(), "100");
+    assert.equal((await page.evaluate(() => ColorPickerDialog.exportSelection())).colors[0].slice(-2), "FF");
+    await page.locator("#hexInput").click();
+    assert.equal(await slider.isVisible(), false, "a click elsewhere closes the slider");
+  });
+}
+
 test("Endpoint edits and favorites retain ordered byte alpha", options, async t => {
   const {page, ready, send} = await open(t);
   await send({...init(ready, true, true), selection: {type: "gradient", colors: ["#FF000001", "#0000FF80"]}});

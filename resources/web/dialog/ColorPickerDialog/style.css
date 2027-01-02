@@ -364,8 +364,7 @@ body {
   align-items: center;
 }
 
-.third-row.opacity-open > #opacitySliderBar { display: flex }
-.third-row.opacity-open > #gradientCtrlBar  { display: none }
+#opacitySliderBar { display: flex }
 
 #opacitySlider { width: 100%; }
 #opacitySlider::-webkit-slider-runnable-track {
