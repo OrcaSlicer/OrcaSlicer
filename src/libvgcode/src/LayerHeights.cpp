@@ -3,6 +3,7 @@
 
 #include "../include/PathVertex.hpp"
 #include "../include/Types.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <array>
@@ -71,19 +72,21 @@ void LayerHeights::build(const std::vector<PathVertex>& vertices)
         if (other > 0.0f && (height == 0.0f || other < height))
             height = other;
     };
+    std::vector<float> crossings;
     for (size_t i = 0; i < vertices.size(); ++i) {
         const PathVertex& v = vertices[i];
         if (!has_layer_height(v))
             continue;
-        // a line has the height of its end, and crosses cells without a vertex in them
-        const Vec3& start = i > 0 && vertices[i - 1].is_extrusion() ? vertices[i - 1].position : v.position;
-        const float cells = std::max(std::abs(v.position[0] - start[0]) / m_cell_size[0], std::abs(v.position[1] - start[1]) / m_cell_size[1]);
-        const int steps = std::max(1, static_cast<int>(std::ceil(2.0f * cells)));
-        for (int step = 1; step <= steps; ++step) {
-            const float t = static_cast<float>(step) / static_cast<float>(steps);
-            const size_t cell = get_cell({ start[0] + t * (v.position[0] - start[0]), start[1] + t * (v.position[1] - start[1]), v.position[2] });
+        const auto add = [this, &lower, &v](const Vec3& position) {
+            const size_t cell = get_cell(position);
             if (cell < m_heights.size())
                 lower(m_heights[cell], v.height);
+        };
+        add(v.position);
+        // a line has the height of its end, and crosses cells without a vertex in them
+        if (i > 0 && vertices[i - 1].is_extrusion()) {
+            add(vertices[i - 1].position);
+            for_each_cell_between<3>(vertices[i - 1].position, v.position, m_origin, m_cell_size, crossings, add);
         }
     }
 

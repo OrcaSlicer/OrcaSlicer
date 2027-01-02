@@ -1018,7 +1018,8 @@ void ViewerImpl::reset()
     std::vector<PathVertex>().swap(m_vertices);
     std::vector<ColorWithAlpha>().swap(m_vertices_colors);
 #ifndef ENABLE_OPENGL_ES
-    m_distant_colors.clear();
+    m_distant_colors.reset();
+    m_has_mixed_filaments = false;
 #endif // ENABLE_OPENGL_ES
     m_has_translucent_colors = false;
     m_enabled_translucent_segments_count = 0;
@@ -1206,8 +1207,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     m_settings.spiral_vase_mode = gcode_data.spiral_vase_mode;
     m_layer_up = gcode_data.layer_up;
 #ifndef ENABLE_OPENGL_ES
-    if (gcode_data.has_mixed_filaments)
-        m_distant_colors.build(m_vertices);
+    m_has_mixed_filaments = gcode_data.has_mixed_filaments;
 #endif // ENABLE_OPENGL_ES
 
     m_extrusions_box = get_bounding_box({ EMoveType::Extrude });
@@ -1350,12 +1350,6 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         glsafe(glGenTextures(1, &m_colors_tex_id));
         glsafe(glBindTexture(GL_TEXTURE_BUFFER, m_colors_tex_id));
 
-        // ORCA: create the buffer of the colors seen from afar, filled by update_distant_colors()
-        if (!m_distant_colors.empty()) {
-            glsafe(glGenBuffers(1, &m_distant_colors_buf_id));
-            glsafe(glGenTextures(1, &m_distant_colors_tex_id));
-        }
-
         // create (but do not fill) enabled segments buffer (data is set in update_enabled_entities())
         glsafe(glGenBuffers(1, &m_enabled_segments_buf_id));
         glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_segments_buf_id));
@@ -1411,6 +1405,21 @@ Interval ViewerImpl::get_drawn_vertices_range() const
             --range[0];
     }
     return range;
+}
+
+Interval ViewerImpl::get_end_layers() const
+{
+    Interval ret = m_layers.get_view_range();
+    const Interval& visible = m_view_range.get_visible();
+    // the moves slider, short of the end
+    if (visible[1] < m_view_range.get_full()[1] && visible[1] < m_vertices.size()) {
+        // each segment belongs to the vertex it starts from
+        const Interval::value_type last = m_vertices[visible[1] > 0 ? visible[1] - 1 : 0].layer_id;
+        ret[1] = std::clamp(last, ret[0], ret[1]);
+        if (ret[1] > ret[0] && m_vertices[visible[1]].layer_id == last)
+            --ret[1];
+    }
+    return ret;
 }
 
 void ViewerImpl::update_enabled_entities()
@@ -1602,16 +1611,18 @@ void ViewerImpl::update_colors_texture()
 // ORCA: the views that color by filament show the average of the layers a mixed filament alternates over
 void ViewerImpl::update_distant_colors()
 {
-    m_distant_colors_tex_size = 0;
-    if (m_distant_colors_buf_id == 0)
-        return;
+    const bool by_tool = m_settings.view_type == EViewType::Tool;
+    const bool by_filament = by_tool || m_settings.view_type == EViewType::ColorPrint || m_settings.view_type == EViewType::Summary;
+    if (!m_settings.smooth_distant_layers)
+        m_distant_colors.reset();
+    else if (m_has_mixed_filaments && by_filament && !m_distant_colors.has_value())
+        m_distant_colors.emplace().build(m_vertices, m_layer_up);
 
     std::vector<ColorWithAlpha> colors;
-    const bool by_tool = m_settings.view_type == EViewType::Tool;
-    if (by_tool || m_settings.view_type == EViewType::ColorPrint || m_settings.view_type == EViewType::Summary) {
+    if (by_filament && m_distant_colors.has_value() && !m_distant_colors->empty()) {
         colors = m_vertices_colors;
         for (size_t i = 0; i < m_vertices.size(); ++i) {
-            const DistantColors::Mix* mix = m_distant_colors.get_mix(i);
+            const DistantColors::Mix* mix = m_distant_colors->get_mix(i);
             if (mix == nullptr || (!by_tool && m_layers.layer_contains_colorprint_options(static_cast<size_t>(m_vertices[i].layer_id))))
                 continue;
             const Color color = DistantColors::average(*mix, [this, by_tool](const DistantColors::Part& part) -> ColorWithAlpha {
@@ -1620,14 +1631,30 @@ void ViewerImpl::update_distant_colors()
             });
             colors[i] = { color[0], color[1], color[2], colors[i][3] };
         }
-        m_distant_colors_tex_size = colors.size() * sizeof(ColorWithAlpha);
     }
+    m_distant_colors_tex_size = colors.size() * sizeof(ColorWithAlpha);
 
+    if (m_distant_colors_buf_id == 0) {
+        if (colors.empty())
+            return;
+        glsafe(glGenBuffers(1, &m_distant_colors_buf_id));
+        glsafe(glGenTextures(1, &m_distant_colors_tex_id));
+    }
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_distant_colors_buf_id));
     glsafe(glBufferData(GL_TEXTURE_BUFFER, m_distant_colors_tex_size, colors.empty() ? nullptr : colors.data(), GL_STATIC_DRAW));
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
 }
 #endif // ENABLE_OPENGL_ES
+
+void ViewerImpl::set_smooth_distant_layers(bool value)
+{
+#ifndef ENABLE_OPENGL_ES
+    // to find the colors seen from afar, or to free them
+    if (m_has_mixed_filaments && m_settings.smooth_distant_layers != value)
+        m_settings.update_colors = true;
+#endif // ENABLE_OPENGL_ES
+    m_settings.smooth_distant_layers = value;
+}
 
 bool ViewerImpl::bind_layer_heights(int texture_unit, Vec3& origin, Vec3& cell_size)
 {
@@ -2335,7 +2362,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += STDVEC_MEMSIZE(m_enabled_segments, uint32_t);
     ret += STDVEC_MEMSIZE(m_enabled_options, uint32_t);
     ret += m_segment_culling.size_in_bytes_cpu();
-    ret += m_distant_colors.size_in_bytes_cpu();
+    if (m_distant_colors.has_value())
+        ret += m_distant_colors->size_in_bytes_cpu();
 #endif // ENABLE_OPENGL_ES
     for (const std::vector<float>& times : m_layer_start_times)
         ret += STDVEC_MEMSIZE(times, float);
@@ -2680,9 +2708,9 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
         // ORCA: distant layers
         std::array<int, 4> viewport = { 0, 0, 0, 0 };
         glsafe(glGetIntegerv(GL_VIEWPORT, viewport.data()));
-        const Interval& layers_range = m_layers.get_view_range();
+        const Interval end_layers = get_end_layers();
         glsafe(glUniform1f(shaded_uni.distant_viewport_height, m_settings.smooth_distant_layers ? static_cast<float>(viewport[3]) : 0.0f));
-        glsafe(glUniform2i(shaded_uni.end_layers, static_cast<int>(layers_range[0]), static_cast<int>(layers_range[1])));
+        glsafe(glUniform2i(shaded_uni.end_layers, static_cast<int>(end_layers[0]), static_cast<int>(end_layers[1])));
 #ifndef ENABLE_OPENGL_ES
         glsafe(glUniform1i(shaded_uni.distant_color_tex, DISTANT_COLORS_TEXTURE_UNIT));
         glsafe(glUniform1i(shaded_uni.oit_pass, m_translucent_pass));

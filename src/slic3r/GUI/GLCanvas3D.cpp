@@ -9854,6 +9854,7 @@ void GLCanvas3D::_render_ssao_pass(unsigned int width, unsigned int height)
     shader->set_uniform("layer_heights", 2);
     shader->set_uniform("layer_heights_origin", heights_origin);
     shader->set_uniform("layer_heights_cell_size", heights_cell_size);
+    shader->set_uniform("layer_up_view", Vec3d(camera.get_view_matrix().matrix().block<3, 3>(0, 0) * m_gcode_viewer.get_layer_up().cast<double>()));
     shader->set_uniform("inv_view_matrix", Matrix4d(camera.get_view_matrix().matrix().inverse()));
 
     glsafe(::glActiveTexture(GL_TEXTURE0));

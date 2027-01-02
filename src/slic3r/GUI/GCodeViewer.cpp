@@ -3015,6 +3015,11 @@ bool GCodeViewer::bind_layer_heights(int texture_unit, Vec3f& origin, Vec3f& cel
     return true;
 }
 
+Vec3f GCodeViewer::get_layer_up() const
+{
+    return libvgcode::convert(m_viewer.get_layer_up());
+}
+
 void GCodeViewer::set_tone(float exposure, float saturation)
 {
     m_viewer.set_tone(exposure, saturation);

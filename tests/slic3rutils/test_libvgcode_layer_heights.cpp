@@ -12,6 +12,7 @@ using libvgcode::EGCodeExtrusionRole;
 using libvgcode::EMoveType;
 using libvgcode::LayerHeights;
 using libvgcode::PathVertex;
+using libvgcode::Vec3;
 
 namespace {
 
@@ -31,6 +32,20 @@ void add_wall(std::vector<PathVertex>& vertices, float x, float from_z, float to
         v.position[0] += 40.0f;
         vertices.emplace_back(v);
     }
+}
+
+void add_line(std::vector<PathVertex>& vertices, const Vec3& from, const Vec3& to, float height)
+{
+    PathVertex v;
+    v.type = EMoveType::Travel;
+    v.role = EGCodeExtrusionRole::ExternalPerimeter;
+    v.height = height;
+    v.position = from;
+    vertices.emplace_back(v);
+    v.type = EMoveType::Extrude;
+    vertices.emplace_back(v);
+    v.position = to;
+    vertices.emplace_back(v);
 }
 
 LayerHeights heights_of(const std::vector<PathVertex>& vertices)
@@ -76,6 +91,26 @@ TEST_CASE("The side of the outermost extrusions has their layer height, and the 
     CHECK(heights.get_height_at({ 20.0f, 0.0f, 0.0f }) == 0.2f);
     CHECK(heights.get_height_at({ 20.0f, 30.0f, 10.0f }) == 0.0f);
     CHECK(heights.get_height_at({ 20.0f, 0.0f, 40.0f }) == 0.0f);
+}
+
+TEST_CASE("A line counts wherever it passes", "[Libvgcode]")
+{
+    SECTION("where it cuts the corner of a cell with a thicker path in it")
+    {
+        std::vector<PathVertex> vertices;
+        add_line(vertices, { 0.0f, 0.0f, 0.1f }, { 41.0f, 40.1f, 0.1f }, 0.1f);
+        add_line(vertices, { 6.0f, 1.0f, 0.3f }, { 7.0f, 1.0f, 0.3f }, 0.3f);
+        CHECK(heights_of(vertices).get_height_at({ 6.0f, 1.0f, 0.3f }) == 0.1f);
+    }
+    SECTION("on its way up")
+    {
+        std::vector<PathVertex> vertices;
+        add_line(vertices, { 0.0f, 0.0f, 0.2f }, { 8.0f, 0.0f, 10.2f }, 0.2f);
+        const LayerHeights heights = heights_of(vertices);
+        CHECK(heights.get_height_at({ 0.1f, 0.0f, 0.3f }) == 0.2f);
+        CHECK(heights.get_height_at({ 3.9f, 0.0f, 5.1f }) == 0.2f);
+        CHECK(heights.get_height_at({ 7.9f, 0.0f, 10.1f }) == 0.2f);
+    }
 }
 
 TEST_CASE("Ironing does not count as a layer", "[Libvgcode]")

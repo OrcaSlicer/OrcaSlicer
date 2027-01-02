@@ -41,7 +41,8 @@ What lies in a top or bottom surface is stacked sideways instead: the next extru
 above it. These roles carry a flag in the `w` of their position, next to the layer and the joint flag.
 Walls seen from steeply above are treated the same way. The layers at the ends of the visible range show
 both an open face and the side of a wall. They take each by how much of it is turned to the camera, so
-that from the side they get their detail back along with the layers next to them.
+that from the side they get their detail back along with the layers next to them. Where the moves slider
+stops halfway through a layer, the one below it is open as well, and counts as an end too.
 
 ## Highlight
 
@@ -114,18 +115,27 @@ G-code remembers the mixed filaments it used; a G-code file opened on its own co
 slots of the settings it carries.
 
 The G-code does not say which paths belong to a mixed filament, so `DistantColors` finds them. It sorts
-the extrusions into columns 2 mm wide, apart by role, and reads each column from the bottom up. Where the
-filament changes at least three times within eight layers above and below, a path takes the average of
-those layers, weighted by their height. Consequences of that rule:
+the extrusions into columns 2 mm wide, apart by role, and reads each column from the bottom up, along the
+tilt of the layers in the upright view of a belt print. Where the filament changes at least three times
+within eight layers above and below, a path takes the average of those layers, weighted by their height. A
+change counts only next to a run of one or two layers, as a mixed filament alternates as finely as its
+ratio allows. Consequences of that rule:
 
 - A color change, or a band of another color, is one or two changes, and stays sharp.
+- Stripes of three layers or more are meant to be seen, and stay. Finer ones, painted or modeled, cannot be
+  told from a mix, and blend in a print that has one.
+- Where a filament of the mix gets another color, the average stops: a mix in the old color below, one in
+  the new color above.
 - Eight layers in a row in one filament are not part of a mix. The average stops short of them, so a mix
   ends in a sharp line where the print goes on in one filament.
+- A filament that only ends the stack, above or below the mix, does not take turns with it and is left out.
 - A gradient needs no case of its own: the average follows it.
-- A painted area with a mix, next to one without, blends by itself, up to the 2 mm of a column.
-- A path whose filament is not part of the mix found in its column keeps its color.
-- On the prime tower, the filaments of a layer lie side by side and trade places, so there a column
-  counts every filament of a layer, not just the one it has most of, and the tower blends as a whole.
+- A mix prints each layer in one filament. Filaments that share a layer of a column are therefore parts of the
+  print that lie side by side, as at the edge of a painted area, and are not averaged with each other. There
+  a path takes the mix, or the lack of one, of the rest of its path, so that the edge stays sharp even where
+  the area is painted in a filament of the mix.
+- On the prime tower, the filaments of a layer lie side by side and trade places, so there each of them
+  counts as a layer of its own, and the tower blends as a whole.
 - For the same reason a mix with a filament in fewer than one layer in eight is left alone. Its layers are
   far enough apart to be seen.
 
@@ -133,10 +143,10 @@ The long lines of the walls and of the prime tower count in every column they cr
 have a vertex. A vertex that is still alone in its column takes the mix of the rest of its path, which ends
 where the nozzle travels.
 
-The averages are computed once per load and kept as shares of each filament, so that a change of
-filament color or of view only looks the colors up again. They are averaged as light rather than as
-color values, as neighboring pixels add up in the eye, and stored in a second color buffer which the
-shader blends with the first. Where filaments are drawn translucent, each counts by its opacity, and the
-layers keep their own: a nearly clear filament tints the mix as little as it does up close. The end
-layers of the visible range keep their real colors, so that a cut always shows the filament printed
-there.
+The averages are computed the first time a view needs them, never with the preference off, and kept as
+shares of each filament, so that a change of filament color or of view only looks the colors up again.
+They are averaged as light rather than as color values, as neighboring pixels add up in the eye, and
+stored in a second color buffer which the shader blends with the first. Where filaments are drawn
+translucent, each counts by its opacity, and the layers keep their own: a nearly clear filament tints the
+mix as little as it does up close. The end layers of the visible range keep their real colors, so that a
+cut always shows the filament printed there.

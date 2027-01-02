@@ -40,8 +40,8 @@ public:
     static constexpr int SHARES = 64;
     using Mix = std::vector<Part>;
 
-    // Finds the mix of every vertex.
-    void build(const std::vector<PathVertex>& vertices);
+    // Finds the mix of every vertex. layer_up: see GCodeInputData::layer_up.
+    void build(const std::vector<PathVertex>& vertices, const Vec3& layer_up = { 0.0f, 0.0f, 1.0f });
     void clear();
     bool empty() const { return m_mixes.empty(); }
 

@@ -18,7 +18,7 @@
 "const float GLOSS_SHININESS = 80.0;\n" \
 /* the height of the viewport in pixels, 0 to draw every layer in full */ \
 "uniform float distant_viewport_height;\n" \
-/* the layers at the ends of the visible range, whose cut faces are looked at from above and below */ \
+/* the first of the visible layers and the first of those seen from above, see ViewerImpl::get_end_layers() */ \
 "uniform ivec2 end_layers;\n" \
 /* for the highlight: its mean over the extrusion, how far to take the mean, how many pixels apart the extrusions */ \
 /* are, 0 to draw every layer in full, and the size of a pixel in mm */ \

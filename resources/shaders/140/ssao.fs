@@ -21,6 +21,8 @@ uniform sampler3D layer_heights;
 uniform vec3 layer_heights_origin;
 uniform vec3 layer_heights_cell_size;
 uniform mat4 inv_view_matrix;
+// The direction the layers are stacked along, in view space: up_view, but for the tilted layers of a belt print.
+uniform vec3 layer_up_view;
 
 in vec2 tex_coord;
 out vec4 frag_color;
@@ -66,14 +68,14 @@ float thin_extrusions(vec3 p, vec3 n, float layer_height, float width)
     bool ortho = inv_projection_matrix[2][3] == 0.0;
     float pixel_size = 2.0 * inv_tex_size.y * inv_projection_matrix[1][1] * (ortho ? 1.0 : -p.z);
     vec3 to_camera = ortho ? vec3(0.0, 0.0, 1.0) : normalize(-p);
-    float up = dot(n, up_view);
+    float up = dot(n, layer_up_view);
     float tilt = sqrt(max(1.0 - up * up, 0.0));
     // One layer after the other up a wall, further apart the more it slopes, until they are the lines
     // side by side of a top surface.
     float spacing = min(layer_height / max(tilt, 1e-3), width);
     // How much of it the view leaves: along the slope, or on a top surface, whose lines may run in any
     // direction, along the one it shortens the most.
-    float along = dot(to_camera, up_view - up * n) / max(tilt, 1e-3);
+    float along = dot(to_camera, layer_up_view - up * n) / max(tilt, 1e-3);
     float shown = mix(abs(dot(n, to_camera)), sqrt(max(1.0 - along * along, 0.0)), smoothstep(0.2, 0.4, tilt));
     return 1.0 - smoothstep(4.0, 6.0, spacing * shown / pixel_size);
 }

@@ -158,7 +158,7 @@ public:
 
     // ORCA: see VGCODE_DISTANT_LAYERS_GLSL
     bool is_smooth_distant_layers() const { return m_settings.smooth_distant_layers; }
-    void set_smooth_distant_layers(bool value) { m_settings.smooth_distant_layers = value; }
+    void set_smooth_distant_layers(bool value);
     bool bind_layer_heights(int texture_unit, Vec3& origin, Vec3& cell_size);
 
     bool is_spiral_vase_mode() const { return m_settings.spiral_vase_mode; }
@@ -374,9 +374,10 @@ private:
     std::vector<ColorWithAlpha> m_vertices_colors;
 #ifndef ENABLE_OPENGL_ES
     //
-    // ORCA: the colors the layers of the mixed filaments make up from afar
+    // ORCA: the colors the layers of the mixed filaments make up from afar, once a view shows them
     //
-    DistantColors m_distant_colors;
+    bool m_has_mixed_filaments{ false };
+    std::optional<DistantColors> m_distant_colors;
 #endif // ENABLE_OPENGL_ES
     // ORCA: the enabled segments list the translucent ones last, see update_enabled_entities().
     bool m_has_translucent_colors{ false };
@@ -768,6 +769,9 @@ private:
     void apply_pending_updates();
     // ORCA: the vertices to draw, the last one excluded
     Interval get_drawn_vertices_range() const;
+    // ORCA: the first of the visible layers, and the first of those at the top that nothing covers: the last one,
+    // and where the visible moves end halfway through it, the one below as well
+    Interval get_end_layers() const;
     // ORCA: finds the enabled entities in the visible range, once update_enabled_entities() has listed them
     void update_enabled_range();
     void update_view_full_range();

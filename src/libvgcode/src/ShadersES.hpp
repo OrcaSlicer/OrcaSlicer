@@ -125,7 +125,10 @@ VGCODE_DISTANT_LAYERS_GLSL
 // its joints. The w of a position carries 0.5 at a joint, see extract_pos_and_or_hwa().
 "  vec3 joint_prev = vec3(0.0);\n"
 "  vec3 joint_next = vec3(0.0);\n"
-"  if (alpha < 1.0 || gloss_strength > 0.0) {\n"
+"  bool find_joints = alpha < 1.0 || gloss_strength > 0.0;\n"
+// a distant extrusion goes on to the joint, see distant_miter()
+"  find_joints = find_joints || distant_viewport_height > 0.0;\n"
+"  if (find_joints) {\n"
 "    if (id_a > 0 && fract(texelFetch(position_tex, tex_coord(position_tex, id_a), 0).w) > 0.25) {\n"
 "      vec3 prev = pos_a - texelFetch(position_tex, tex_coord(position_tex, id_a - 1), 0).xyz;\n"
 // ORCA: past the vertex repeated in place that starts a split path
@@ -224,7 +227,7 @@ VGCODE_DISTANT_LAYERS_GLSL
 // ORCA: distant layers, see VGCODE_DISTANT_LAYERS_GLSL. The w of a position carries 0.125 in a surface.
 "  float layer_and_flags = texelFetch(position_tex, tex_coord(position_tex, id_a), 0).w;\n"
 "  int layer = int(layer_and_flags);\n"
-"  bool end_layer = layer == end_layers.x || layer == end_layers.y;\n"
+"  bool end_layer = layer == end_layers.x || layer >= end_layers.y;\n"
 "  bool flat_face = fract(2.0 * layer_and_flags) > 0.125;\n"
 "  vec3 corner_pos = pos;\n"
 "  bool cap = vertex_id == 2 || vertex_id == 7;\n"

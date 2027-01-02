@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -108,6 +109,38 @@ TEST_CASE("A filament printed beside the mix is left out of it", "[Libvgcode]")
     REQUIRE(mix != nullptr);
     CHECK(share_of(*mix, 2) == 0);
     CHECK(colors.get_mix(2 * 20 + 1) == nullptr);
+}
+
+TEST_CASE("A painted area beside a mix does not run into it", "[Libvgcode]")
+{
+    // A wall of filaments 0 and 1 in turns, painted from about x = 50 on in a filament of its own or in one of the mix. The
+    // border is not at the same place in every layer.
+    const uint8_t paint = GENERATE(uint8_t(2), uint8_t(0));
+    CAPTURE(static_cast<int>(paint));
+    std::vector<PathVertex> vertices;
+    for (size_t i = 0; i < 40; ++i) {
+        const float border = 50.0f + 0.5f * static_cast<float>(7 * i % 5);
+        vertices.emplace_back(wall_at(1.0f, i, static_cast<uint8_t>(i % 2)));
+        vertices.emplace_back(wall_at(border, i, static_cast<uint8_t>(i % 2)));
+        PathVertex travel = wall_at(border + 0.4f, i, paint);
+        travel.type = EMoveType::Travel;
+        vertices.emplace_back(travel);
+        vertices.emplace_back(wall_at(border + 0.4f, i, paint));
+        vertices.emplace_back(wall_at(101.0f, i, paint));
+    }
+    DistantColors colors;
+    colors.build(vertices);
+    for (size_t layer = 10; layer < 30; ++layer) {
+        CAPTURE(layer);
+        for (const size_t id : { 5 * layer, 5 * layer + 1 }) {
+            const DistantColors::Mix* mix = colors.get_mix(id);
+            REQUIRE(mix != nullptr);
+            CHECK(share_of(*mix, 0) == 32);
+            CHECK(share_of(*mix, 1) == 32);
+        }
+        CHECK(colors.get_mix(5 * layer + 3) == nullptr);
+        CHECK(colors.get_mix(5 * layer + 4) == nullptr);
+    }
 }
 
 TEST_CASE("The filaments side by side on the prime tower mix, those of an object do not", "[Libvgcode]")
@@ -228,6 +261,81 @@ TEST_CASE("A mix and the single filament after it do not run into each other", "
     for (const size_t layer : { size_t(50), size_t(51), size_t(55) }) {
         CAPTURE(layer);
         CHECK(colors.get_mix(2 * layer) == nullptr);
+    }
+}
+
+TEST_CASE("A filament that follows a mix for a few layers is not part of it", "[Libvgcode]")
+{
+    DistantColors colors;
+    colors.build(wall(25, [](size_t layer) { return layer < 20 ? static_cast<uint8_t>(layer % 2) : uint8_t(2); }));
+    for (size_t layer = 10; layer < 20; ++layer) {
+        CAPTURE(layer);
+        const DistantColors::Mix* mix = colors.get_mix(2 * layer);
+        REQUIRE(mix != nullptr);
+        CHECK(share_of(*mix, 2) == 0);
+    }
+    for (size_t layer = 20; layer < 25; ++layer) {
+        CAPTURE(layer);
+        CHECK(colors.get_mix(2 * layer) == nullptr);
+    }
+}
+
+TEST_CASE("A mix goes on in the new color after a color change", "[Libvgcode]")
+{
+    // the two filaments take turns, and the first changes from color 0 to color 2 at layer 48
+    std::vector<PathVertex> vertices = wall(100, [](size_t layer) { return static_cast<uint8_t>(layer % 2); });
+    for (PathVertex& v : vertices) {
+        if (v.extruder_id == 0 && v.layer_id >= 48)
+            v.color_id = 2;
+    }
+    DistantColors colors;
+    colors.build(vertices);
+    for (const size_t layer : { size_t(44), size_t(47), size_t(48), size_t(52) }) {
+        CAPTURE(layer);
+        const DistantColors::Mix* mix = colors.get_mix(2 * layer);
+        REQUIRE(mix != nullptr);
+        REQUIRE(mix->size() == 2);
+        for (const DistantColors::Part& part : *mix) {
+            if (part.extruder_id == 0)
+                CHECK(part.color_id == (layer < 48 ? 0 : 2));
+            // half each, but for the odd layer
+            CHECK(part.share >= 28);
+            CHECK(part.share <= 36);
+        }
+    }
+}
+
+TEST_CASE("Stripes of several layers are not a mix", "[Libvgcode]")
+{
+    const size_t stripe = GENERATE(size_t(3), size_t(4), size_t(6));
+    CAPTURE(stripe);
+    DistantColors colors;
+    colors.build(wall(100, [stripe](size_t layer) { return static_cast<uint8_t>(layer / stripe % 2); }));
+    CHECK(colors.empty());
+}
+
+TEST_CASE("The layers of a belt print mix along their tilt", "[Libvgcode]")
+{
+    // walls across the tilt, so that each layer covers a range of z
+    const float c = std::sqrt(0.5f);
+    std::vector<PathVertex> vertices;
+    for (size_t i = 0; i < 40; ++i) {
+        for (const float y : { 1.0f, 101.0f }) {
+            PathVertex v = wall_at(1.0f, i, static_cast<uint8_t>(i % 2));
+            const float z = v.position[2];
+            v.position[1] = c * (y - z);
+            v.position[2] = c * (y + z);
+            vertices.emplace_back(v);
+        }
+    }
+    DistantColors colors;
+    colors.build(vertices, { 0.0f, -c, c });
+    for (const size_t id : { size_t(2 * 20), size_t(2 * 20 + 1) }) {
+        CAPTURE(id);
+        const DistantColors::Mix* mix = colors.get_mix(id);
+        REQUIRE(mix != nullptr);
+        CHECK(share_of(*mix, 0) == 32);
+        CHECK(share_of(*mix, 1) == 32);
     }
 }
 
