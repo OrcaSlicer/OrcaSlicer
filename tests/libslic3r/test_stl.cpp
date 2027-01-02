@@ -1,12 +1,17 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
 #include "libslic3r/TriangleMesh.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <ios>
 #include <string>
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/STL.hpp"
 #include "test_utils.hpp"
@@ -85,4 +90,39 @@ TEST_CASE("A binary STL whose facet bytes never exceed 127 is read as binary", "
     Model model;
     REQUIRE(load_stl(file.string().c_str(), &model));
     REQUIRE(is_approx(model.objects.front()->volumes.front()->mesh().size(), Vec3d(10, 10, 10)));
+}
+
+TEST_CASE("Facets of an STL are joined where their edges match or nearly match", "[stl]")
+{
+    const float offset = GENERATE(0.f, 1e-4f);
+    indexed_triangle_set sphere = its_make_sphere(10., PI / 20.);
+    const size_t num_vertices = sphere.vertices.size();
+    const stl_vertex corner = sphere.vertices[sphere.indices[0][0]] + stl_vertex(offset, offset, offset);
+    sphere.indices[0][0]    = int(num_vertices);
+    sphere.vertices.push_back(corner);
+
+    ScopedTemporaryFile file(".stl");
+    REQUIRE(its_write_stl_binary(file.string().c_str(), "", sphere));
+    TriangleMesh mesh;
+    REQUIRE(mesh.ReadSTLFile(file.string().c_str()));
+    CHECK(mesh.its.vertices.size() == num_vertices);
+    CHECK(mesh.stats().open_edges == 0);
+}
+
+TEST_CASE("Two bodies of an STL that touch along one edge stay separate and closed", "[stl]")
+{
+    indexed_triangle_set cubes = its_make_cube(10., 10., 10.);
+    indexed_triangle_set other = cubes;
+    for (stl_vertex &vertex : other.vertices)
+        vertex += stl_vertex(10.f, 10.f, 0.f);
+    its_merge(cubes, other);
+
+    ScopedTemporaryFile file(".stl");
+    REQUIRE(its_write_stl_binary(file.string().c_str(), "", cubes));
+    TriangleMesh mesh;
+    REQUIRE(mesh.ReadSTLFile(file.string().c_str()));
+    CHECK(mesh.stats().open_edges == 0);
+    CHECK(mesh.its.vertices.size() == cubes.vertices.size());
+    CHECK(mesh.stats().number_of_parts == 2);
+    CHECK_THAT(mesh.volume(), Catch::Matchers::WithinRel(2000., 1e-6));
 }

@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <vector>
 
+#include <boost/functional/hash.hpp>
 #include <boost/predef/other/endian.h>
 #include <boost/log/trivial.hpp>
 // Boost pool: Don't use mutexes to synchronize memory allocation.
@@ -42,7 +43,8 @@ struct HashEdge {
 	// Compare two keys.
 	bool operator==(const HashEdge &rhs) const { return memcmp(key, rhs.key, sizeof(key)) == 0; }
 	bool operator!=(const HashEdge &rhs) const { return ! (*this == rhs); }
-	int  hash(int M) const { return ((key[0] / 11 + key[1] / 7 + key[2] / 3) ^ (key[3] / 11  + key[4] / 7 + key[5] / 3)) % M; }
+	// A plain sum of the coordinates gives many edges of a regular grid the same value.
+	int  hash(int M) const { return int(boost::hash_range(key, key + 6) % M); }
 
 	// Index of a facet owning this edge.
 	int        facet_number;
@@ -161,13 +163,31 @@ struct HashTableEdges {
 #endif /* NDEBUG */
 
 private:
+	HashEdge* 				unused = nullptr;
+
+	HashEdge* new_entry(const HashEdge &edge)
+	{
+		if (this->unused == nullptr)
+			return pool.construct(edge);
+		HashEdge *entry = this->unused;
+		this->unused = entry->next;
+		*entry = edge;
+		return entry;
+	}
+
+	void release_entry(HashEdge *entry)
+	{
+		entry->next = this->unused;
+		this->unused = entry;
+	}
+
 	static inline size_t hash_size_from_nr_faces(const size_t nr_faces)
 	{
 		// Good primes for addressing a cca. 30 bit space.
 		// https://planetmath.org/goodhashtableprimes
 		static std::vector<uint32_t> primes{ 98317, 196613, 393241, 786433, 1572869, 3145739, 6291469, 12582917, 25165843, 50331653, 100663319, 201326611, 402653189, 805306457, 1610612741 };
-		// Find a prime number for 50% filling of the shared triangle edges in the mesh.
-		auto it = std::upper_bound(primes.begin(), primes.end(), nr_faces * 3 * 2 - 1);
+		// One bucket per edge of a closed mesh, since a larger table misses the CPU cache more often.
+		auto it = std::upper_bound(primes.begin(), primes.end(), nr_faces * 3 / 2);
 		return (it == primes.end()) ? primes.back() : *it;
 	}
 
@@ -180,7 +200,7 @@ private:
 		HashEdge *link         = this->heads[chain_number];
 		if (link == this->tail) {
 			// This list doesn't have any edges currently in it.  Add this one.
-			HashEdge *new_edge = pool.construct(edge);
+			HashEdge *new_edge = this->new_entry(edge);
 #ifndef NDEBUG
 			++ this->malloced;
 #endif /* NDEBUG */
@@ -191,7 +211,7 @@ private:
 			match_neighbors(edge, *link);
 			// Delete the matched edge from the list.
 			this->heads[chain_number] = link->next;
-			// pool.destroy(link);
+			this->release_entry(link);
 #ifndef NDEBUG
 			++ this->freed;
 #endif /* NDEBUG */
@@ -200,11 +220,10 @@ private:
 			for (;;) {
 				if (link->next == this->tail) {
 					// This is the last item in the list. Insert a new edge.
-					HashEdge *new_edge = pool.construct();
+					HashEdge *new_edge = this->new_entry(edge);
 #ifndef NDEBUG
 					++ this->malloced;
 #endif /* NDEBUG */
-					*new_edge = edge;
 					new_edge->next = this->tail;
 					link->next = new_edge;
 #ifndef NDEBUG
@@ -218,7 +237,7 @@ private:
 					// Delete the matched edge from the list.
 					HashEdge *temp = link->next;
 					link->next = link->next->next;
-					// pool.destroy(temp);
+					this->release_entry(temp);
 #ifndef NDEBUG
 					++ this->freed;
 #endif /* NDEBUG */
