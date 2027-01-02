@@ -134,6 +134,7 @@ newer than, the checkout's last commit to it.
 | a variant array not exactly `variant length × stride` wide in a selectable preset that writes it (with `--strict`, also in one it reaches); machine variant layout keys that disagree; a process id array that does not pair each variant ([variant arrays](#variant-arrays)) | per vendor | `check_variant_arrays` |
 | a declared `filament_id` longer than 8 characters | per vendor | `check_filament_id_length` |
 | a `default_materials` name, or a `default_filament_profile` name, matching no filament file ([below](#default-material-references)) | per vendor | `check_machine_default_materials` |
+| a Bambu Lab `machine_model` whose `not_support_bed_type` hides a plate that `BBL_UNSUPPORTED_BED_TYPES` does not allow | BBL only | `check_bbl_unsupported_bed_types` |
 | per-key warnings for ignored options, **filament files only** | per vendor | `check_obsolete_keys` |
 | `setting_id` uniqueness, every `filament_id` rule, `machine_model` names duplicated across bundles, and a `model_id` that is missing, not the one its bundle and name derive, or shared ignoring case ([rules](machine-profiles.md#model_id)) | **tree-wide, ignoring `--vendor` entirely** | `check_setting_id_uniqueness`, `check_filament_ids`, `check_machine_model_name_uniqueness`, `check_machine_model_ids` |
 
@@ -415,6 +416,7 @@ clean-install check; preserve the normal configuration and user presets.
 | `[ERROR] … no <V>.json list references it, so it never loads` | `update-index`, or delete the file |
 | `[ERROR] … no <V>.json list references it and it declares no profile type` | set the correct `type` explicitly, then `normalize` and `update-index` |
 | `[ERROR] … normalize would <change>` / `<V>.json: update-index would rebuild <lists>` | run that command and commit the result |
+| `not_support_bed_type must not list <plates>` | Bambu Studio's list came back with a copied profile: remove the plates, or add them to `BBL_UNSUPPORTED_BED_TYPES` if the printer cannot use them at all |
 | `[ERROR] <V> has N <type> profiles named "<name>"` | identify the intended preset and remove or rename the duplicate; use `trim --dry-run` only for deliberate unindexed-file cleanup |
 | `Duplicate key error in <file>: Duplicate key detected: <key>` | a key written twice in one file; keep the intended one |
 | `… must not have a setting_id` / `… is missing a setting_id` / `setting_id "X" in <file> does not match the expected "Y" …` | `generate-id --setting-id` (by hand in `BBL/`, see [ids.md](ids.md#bbls-exception-precisely)) |
