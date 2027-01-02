@@ -1,0 +1,36 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PETG @BBL X1C 0.2 nozzle",
+	"inherits": "Generic PETG @0.2 nozzle",
+	"from": "system",
+	"setting_id": "3ExHRBMhvKtJ8Dm0",
+	"filament_id": "OFAC57mK",
+	"instantiation": "true",
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_flow_ratio": [
+		"1"
+	],
+	"nozzle_temperature": [
+		"270"
+	],
+	"nozzle_temperature_initial_layer": [
+		"270"
+	],
+	"nozzle_temperature_range_high": [
+		"280"
+	],
+	"nozzle_temperature_range_low": [
+		"250"
+	],
+	"compatible_printers": [
+		"Bambu Lab X1 Carbon 0.2 nozzle",
+		"Bambu Lab X1 0.2 nozzle",
+		"Bambu Lab P1S 0.2 nozzle",
+		"Bambu Lab X1E 0.2 nozzle"
+	]
+}

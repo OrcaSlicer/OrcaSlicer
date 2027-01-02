@@ -1,0 +1,10 @@
+{
+	"type": "filament",
+	"name": "Push Plastic TPU 98A @System",
+	"inherits": "Push Plastic TPU 98A @base",
+	"from": "system",
+	"setting_id": "02xQKz889ZjZF8Dg",
+	"instantiation": "true",
+	"compatible_printers": [],
+	"compatible_printers_condition": "nozzle_diameter[0]>=0.4"
+}

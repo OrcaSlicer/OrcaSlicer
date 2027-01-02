@@ -1,0 +1,57 @@
+{
+	"type": "filament",
+	"name": "Push Plastic CF PC+PBT @base",
+	"inherits": "fdm_filament_pc",
+	"from": "system",
+	"filament_id": "OFuCvau5",
+	"instantiation": "false",
+	"description": "Settings from Push Plastic's print settings sheet. Use a hardened steel nozzle. A heated enclosure is recommended. Dry at 60 °C for 4 h before printing.",
+	"filament_cost": [
+		"100"
+	],
+	"filament_density": [
+		"1.18"
+	],
+	"filament_max_volumetric_speed": [
+		"10"
+	],
+	"filament_type": [
+		"PC-CF"
+	],
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"nozzle_temperature": [
+		"255"
+	],
+	"nozzle_temperature_initial_layer": [
+		"255"
+	],
+	"nozzle_temperature_range_high": [
+		"260"
+	],
+	"nozzle_temperature_range_low": [
+		"250"
+	],
+	"required_nozzle_HRC": [
+		"40"
+	],
+	"hot_plate_temp": [
+		"100"
+	],
+	"hot_plate_temp_initial_layer": [
+		"100"
+	],
+	"textured_plate_temp": [
+		"100"
+	],
+	"textured_plate_temp_initial_layer": [
+		"100"
+	],
+	"eng_plate_temp": [
+		"100"
+	],
+	"eng_plate_temp_initial_layer": [
+		"100"
+	]
+}

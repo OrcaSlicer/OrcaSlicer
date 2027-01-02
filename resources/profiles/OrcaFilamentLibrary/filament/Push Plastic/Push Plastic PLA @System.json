@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PLA @System",
+	"inherits": "Push Plastic PLA @base",
+	"from": "system",
+	"setting_id": "B9QSZG64jKHz5xpI",
+	"instantiation": "true",
+	"compatible_printers": []
+}

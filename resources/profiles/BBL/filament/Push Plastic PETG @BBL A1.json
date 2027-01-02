@@ -1,0 +1,38 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PETG @BBL A1",
+	"inherits": "Generic PETG @BBL A1",
+	"from": "system",
+	"setting_id": "U4T8qlK1Ey5zBv4i",
+	"filament_id": "OFAC57mK",
+	"instantiation": "true",
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_flow_ratio": [
+		"1"
+	],
+	"filament_max_volumetric_speed": [
+		"14"
+	],
+	"nozzle_temperature": [
+		"270"
+	],
+	"nozzle_temperature_initial_layer": [
+		"270"
+	],
+	"nozzle_temperature_range_high": [
+		"280"
+	],
+	"nozzle_temperature_range_low": [
+		"250"
+	],
+	"compatible_printers": [
+		"Bambu Lab A1 0.4 nozzle",
+		"Bambu Lab A1 0.6 nozzle",
+		"Bambu Lab A1 0.8 nozzle"
+	]
+}

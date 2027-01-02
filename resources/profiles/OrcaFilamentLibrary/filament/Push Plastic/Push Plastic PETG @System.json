@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PETG @System",
+	"inherits": "Push Plastic PETG @base",
+	"from": "system",
+	"setting_id": "a2jCgzibNlO0FGQe",
+	"instantiation": "true",
+	"compatible_printers": []
+}

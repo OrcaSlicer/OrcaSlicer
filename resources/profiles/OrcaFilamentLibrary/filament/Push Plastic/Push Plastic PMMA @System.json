@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PMMA @System",
+	"inherits": "Push Plastic PMMA @base",
+	"from": "system",
+	"setting_id": "B6VihGGNIQbTstTH",
+	"instantiation": "true",
+	"compatible_printers": []
+}

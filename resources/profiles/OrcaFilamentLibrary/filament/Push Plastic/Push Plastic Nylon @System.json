@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic Nylon @System",
+	"inherits": "Push Plastic Nylon @base",
+	"from": "system",
+	"setting_id": "Q6jIfZRtcFtJkePr",
+	"instantiation": "true",
+	"compatible_printers": []
+}

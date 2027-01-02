@@ -1,0 +1,61 @@
+{
+	"type": "process",
+	"name": "0.20mm Push Plastic PETG @Snapmaker U1 (0.4 nozzle)",
+	"inherits": "0.20 Standard @Snapmaker U1 (0.4 nozzle)",
+	"from": "system",
+	"setting_id": "gBScD6y5O92Q2u8z",
+	"instantiation": "true",
+	"outer_wall_speed": [
+		"70",
+		"500",
+		"70",
+		"500",
+		"70",
+		"500",
+		"70",
+		"500"
+	],
+	"sparse_infill_speed": [
+		"270",
+		"600",
+		"270",
+		"600",
+		"270",
+		"600",
+		"270",
+		"600"
+	],
+	"overhang_2_4_speed": [
+		"0",
+		"50",
+		"0",
+		"50",
+		"0",
+		"50",
+		"0",
+		"50"
+	],
+	"overhang_3_4_speed": [
+		"0",
+		"30",
+		"0",
+		"30",
+		"0",
+		"30",
+		"0",
+		"30"
+	],
+	"overhang_4_4_speed": [
+		"0",
+		"10",
+		"0",
+		"10",
+		"0",
+		"10",
+		"0",
+		"10"
+	],
+	"compatible_printers": [
+		"Snapmaker U1 (0.4 nozzle)"
+	]
+}

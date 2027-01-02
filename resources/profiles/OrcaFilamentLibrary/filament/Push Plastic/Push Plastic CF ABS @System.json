@@ -1,0 +1,10 @@
+{
+	"type": "filament",
+	"name": "Push Plastic CF ABS @System",
+	"inherits": "Push Plastic CF ABS @base",
+	"from": "system",
+	"setting_id": "dVSEAXoyqNwBOqRH",
+	"instantiation": "true",
+	"compatible_printers": [],
+	"compatible_printers_condition": "nozzle_diameter[0]>=0.4"
+}

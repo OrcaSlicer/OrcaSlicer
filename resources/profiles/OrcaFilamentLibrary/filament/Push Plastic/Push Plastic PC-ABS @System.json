@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PC-ABS @System",
+	"inherits": "Push Plastic PC-ABS @base",
+	"from": "system",
+	"setting_id": "osXd3f4ExXVKxc8D",
+	"instantiation": "true",
+	"compatible_printers": []
+}

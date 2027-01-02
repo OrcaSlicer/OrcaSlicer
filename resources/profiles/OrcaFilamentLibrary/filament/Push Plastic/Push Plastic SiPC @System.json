@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic SiPC @System",
+	"inherits": "Push Plastic SiPC @base",
+	"from": "system",
+	"setting_id": "S4knKOPCitKfUc8e",
+	"instantiation": "true",
+	"compatible_printers": []
+}

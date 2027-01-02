@@ -1,0 +1,30 @@
+{
+	"type": "process",
+	"name": "0.20mm Push Plastic PETG @BBL X1C",
+	"inherits": "0.20mm Standard @BBL X1C",
+	"from": "system",
+	"setting_id": "EXmZf8amvu1ujUx8",
+	"instantiation": "true",
+	"outer_wall_speed": [
+		"70",
+		"350"
+	],
+	"overhang_2_4_speed": [
+		"0",
+		"50"
+	],
+	"overhang_3_4_speed": [
+		"0",
+		"30"
+	],
+	"overhang_4_4_speed": [
+		"0",
+		"10"
+	],
+	"compatible_printers": [
+		"Bambu Lab X1 Carbon 0.4 nozzle",
+		"Bambu Lab X1 0.4 nozzle",
+		"Bambu Lab P1S 0.4 nozzle",
+		"Bambu Lab X1E 0.4 nozzle"
+	]
+}
