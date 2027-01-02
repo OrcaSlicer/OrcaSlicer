@@ -23,6 +23,7 @@
 #include "slic3r/GUI/FilamentMapPanel.hpp"
 #include "slic3r/GUI/FilamentGroupPopup.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 
 namespace Slic3r { namespace GUI {
 
