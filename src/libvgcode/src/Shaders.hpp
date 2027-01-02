@@ -56,6 +56,9 @@ static const char* Segments_Vertex_Shader =
 "#endif\n"
 // ORCA: section view - the segment and the light on its cut face
 "flat out int segment_id;\n"
+"#ifdef SECTION_VIEW\n"
+"centroid out vec2 depth_zw;\n"
+"#endif\n"
 "#ifndef DEPTH_ONLY\n"
 "out vec3 cut_color_direct;\n"
 "#endif\n"
@@ -237,6 +240,9 @@ static const char* Segments_Vertex_Shader =
 "                                direct_lighting(eye_position, mat3(view_matrix) * -clipping_plane.xyz));\n"
 "#endif\n"
 "  gl_Position = projection_matrix * vec4(eye_position, 1.0);\n"
+"#ifdef SECTION_VIEW\n"
+"  depth_zw = gl_Position.zw;\n"
+"#endif\n"
 "}\n";
 
 // ORCA: realistic view - shadow caster, one light facing ribbon per segment, not instanced as tiny instances are slow.
@@ -348,6 +354,8 @@ static const char* Segments_Fragment_Shader =
 "out vec4 oit_front;\n"
 "#ifdef DEPTH_ONLY\n"
 "const int oit_pass = 1;\n"
+"#elif defined(SECTION_VIEW)\n"
+"const int oit_pass = 0;\n"
 "#else\n"
 "uniform int oit_pass;\n"
 "#endif\n"
@@ -412,13 +420,24 @@ static const char* Segments_Fragment_Shader =
 "  vec3 n = dot(dir, dir) > 1e-8 ? normalize(dir) + line_dir : vec3(0.0);\n"
 "  return dot(n, n) > 1e-4 && float(step) * dot(normalize(n), world_position - pos) > 0.02;\n"
 "}\n"
+// ORCA: section view - a discard makes some GPUs also reject visible fragments behind the hidden one, in blocks of pixels
+"#ifdef SECTION_VIEW\n"
+// ORCA: centroid, as the depth at a pixel center that an antialiased extrusion misses may be in front of its neighbors
+"centroid in vec2 depth_zw;\n"
+"#define HIDE_FRAGMENT { gl_FragDepth = 1.0; fragment_color = vec4(0.0); return; }\n"
+"#else\n"
+"#define HIDE_FRAGMENT discard\n"
+"#endif\n"
 "void main() {\n"
+"#ifdef SECTION_VIEW\n"
+"  gl_FragDepth = 0.5 * depth_zw.x / depth_zw.y + 0.5;\n"
+"#endif\n"
 "  if (alpha < 1.0 || gloss_strength > 0.0) {\n"
 "    vec3 pos_a = texelFetch(position_tex, segment_id).xyz;\n"
 "    vec3 pos_b = texelFetch(position_tex, segment_id + 1).xyz;\n"
 "    vec3 line_dir = normalize(pos_b - pos_a);\n"
 "    if (beyond_joint(segment_id, pos_a, line_dir, -1) || beyond_joint(segment_id + 1, pos_b, line_dir, 1))\n"
-"      discard;\n"
+"      HIDE_FRAGMENT;\n"
 "  }\n"
 // ORCA: in the transparency passes, the opaque scene hides what lies behind it
 "  if (oit_pass != 0 && gl_FragCoord.z > texelFetch(opaque_depth, ivec2(gl_FragCoord.xy), 0).r)\n"
@@ -442,7 +461,7 @@ static const char* Segments_Fragment_Shader =
 "  }\n"
 "  else {\n"
 "    if (!find_cut(position))\n"
-"      discard;\n"
+"      HIDE_FRAGMENT;\n"
 "    cut_face = true;\n"
 "    normal = mat3(view_matrix) * -clipping_plane.xyz;\n"
 "    shade = shadow_shade(position, normal);\n"

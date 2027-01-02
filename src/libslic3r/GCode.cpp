@@ -1854,8 +1854,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             // wrote -- physical, translated by GCodeWriter::set_temperature -- not the logical
             // id the temperature lookups above use. Matching on the logical id would leave the
             // blocking M109 in place and silently defeat the tower interface temperature.
-            // (The sibling scan further down reads WipeTower2 output, whose set_extruder_temp
-            // emits no T at all, so it is deliberately left alone.)
+            // The sibling scan below also uses physical heater ids for WipeTower2 output.
             const int heater_id = imex_physical_heater_for(
                 gcodegen.config().is_imex.value, gcodegen.config().physical_extruder_map, new_extruder_id);
             const std::string t_token = " T" + std::to_string(heater_id);
@@ -1912,7 +1911,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         }
 
         if (toolchange_temp_override > 0 && interface_temp > 0) {
-            const std::string t_token = " T" + std::to_string(new_extruder_id);
+            const int heater_id = imex_physical_heater_for(
+                gcodegen.config().is_imex.value, gcodegen.config().physical_extruder_map, new_extruder_id);
+            const std::string t_token = " T" + std::to_string(heater_id);
             std::string out;
             out.reserve(tcr_rotated_gcode.size());
             size_t pos = 0;
@@ -8503,6 +8504,23 @@ std::string GCode::preamble()
     return gcode;
 }
 
+// Orca: The Z of a new layer is normally written with the first travel, which is inside the label block of the
+// next object. Firmware skips that block when the object is excluded. Once another object is finished, every
+// remaining block may be skipped, and the hot nozzle would stay on the finished object until the end of the print.
+// Printing by object is not affected: the travel to the next object is written before its label.
+static bool needs_layer_z_outside_object_labels(const Print &print, coordf_t print_z)
+{
+    const PrintConfig &config = print.config();
+    if (!config.exclude_object || print.is_BBL_printer() || config.print_sequence != PrintSequence::ByLayer ||
+        !(config.gcode_flavor == gcfKlipper || labels_objects_with_m486(config.gcode_flavor)))
+        return false;
+    return std::any_of(print.objects().begin(), print.objects().end(), [print_z](const PrintObject *object) {
+        const coordf_t object_top  = object->layers().empty() ? 0. : object->layers().back()->print_z;
+        const coordf_t support_top = object->support_layers().empty() ? 0. : object->support_layers().back()->print_z;
+        return std::max(object_top, support_top) < print_z - EPSILON;
+    });
+}
+
 // called by GCode::process_layer()
 std::string GCode::change_layer(coordf_t print_z)
 {
@@ -8520,7 +8538,7 @@ std::string GCode::change_layer(coordf_t print_z)
 
     m_writer.add_object_change_labels(gcode);
 
-    if (m_spiral_vase) {
+    if (m_spiral_vase || needs_layer_z_outside_object_labels(*m_curr_print, print_z)) {
         //BBS: force to normal lift immediately in spiral vase mode
         std::ostringstream comment;
         comment << "move to next layer (" << m_layer_index << ")";

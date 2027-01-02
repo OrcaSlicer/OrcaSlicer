@@ -256,6 +256,24 @@ SCENARIO("Config ini load/save interface", "[Config]") {
     }
 }
 
+TEST_CASE("A percentage bridge line width is checked against the nozzle its limit uses", "[Config]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.2, 0.6};
+
+    // 100% of any nozzle fits that nozzle.
+    config.set_deserialize_strict("bridge_line_width", "100%");
+    CHECK(config.validate().count("bridge_line_width") == 0);
+
+    // Over 100% is still refused.
+    config.set_deserialize_strict("bridge_line_width", "150%");
+    CHECK(config.validate().count("bridge_line_width") == 1);
+
+    // An absolute width keeps its limit: the smallest nozzle.
+    config.set_deserialize_strict("bridge_line_width", "0.6");
+    CHECK(config.validate().count("bridge_line_width") == 1);
+}
+
 TEST_CASE("Flush-volume warning predicate respects used filament transitions", "[Config][Regression]")
 {
     const std::vector<double> multipliers = {1.0};
@@ -768,6 +786,31 @@ TEST_CASE("save_to_json writes the same document to a stream as to a file", "[Co
     CHECK(strict.str() == file_contents);
     CHECK(replaced.str() == file_contents);
     CHECK(nlohmann::json::parse(strict.str())["machine_start_gcode"] == "G28\nG1 Z5");
+}
+
+TEST_CASE("text settings keep their backslashes and line breaks through save_to_json and load_from_json", "[Config][Regression]") {
+    const std::map<std::string, std::string> texts = {
+        {"sparse_infill_rotate_template", R"(0D50%D-40%\100%)"},
+        {"machine_start_gcode", "M117 a\\b\nM118 \"\\n\"\r\n\tG28\n\\"},
+        {"bed_custom_texture", R"(C:\new\root\bed.svg)"},
+    };
+    DynamicPrintConfig config;
+    for (const auto &[key, text] : texts)
+        config.set_key_value(key, new ConfigOptionString(text));
+
+    ScopedTemporaryFile tmp(".json");
+    config.save_to_json(tmp.string(), "test_preset", "User", "1.0.0.0");
+
+    DynamicPrintConfig reloaded;
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reason.empty());
+    for (const auto &[key, text] : texts) {
+        CAPTURE(key);
+        CHECK(reloaded.opt_string(key) == text);
+    }
 }
 
 TEST_CASE("save_to_json replaces invalid UTF-8 in a stream only when asked", "[Config]") {

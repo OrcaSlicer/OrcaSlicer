@@ -54,6 +54,7 @@ class TempInput : public wxNavigationEnabled<StaticBox>
     std::unordered_set<int> additional_temps;
     bool warning_mode = false;
     TempInputType m_input_type;
+    wxString      m_settled_text; // the target last shown or sent; the text differs while the user is typing another
 
     int              padding_left    = 0;
     static const int TempInputWidth  = 200;
