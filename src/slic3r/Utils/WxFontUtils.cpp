@@ -1,4 +1,5 @@
 #include "WxFontUtils.hpp"
+#include <algorithm>
 #include <boost/assign.hpp>
 #include <boost/assign/list_of.hpp>
 #include <boost/log/trivial.hpp>
@@ -7,6 +8,8 @@
 #include <string>
 #include "libslic3r/TextConfiguration.hpp"
 #include <wx/font.h>
+#include <wx/control.h>
+#include <wx/gdicmn.h>
 #include <string_view>
 #include <wx/dc.h>
 #include <vector>
@@ -338,6 +341,16 @@ void Slic3r::GUI::WxFontUtils::get_suitable_font_size(int max_height, wxDC &dc)
             height = dc.GetFontMetrics().height;
         }
     }
+}
+
+wxString Slic3r::GUI::WxFontUtils::fit_text_width(const wxString &text, int max_width, wxDC &dc)
+{
+    wxFont font = dc.GetFont();
+    while (font.IsOk() && font.GetFractionalPointSize() > 6. && dc.GetTextExtent(text).x > max_width) {
+        font.SetFractionalPointSize(std::max(6., font.GetFractionalPointSize() - 0.5));
+        dc.SetFont(font);
+    }
+    return wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, max_width);
 }
 
 std::unique_ptr<Emboss::FontFile> WxFontUtils::set_italic(wxFont &font, const Emboss::FontFile &font_file)

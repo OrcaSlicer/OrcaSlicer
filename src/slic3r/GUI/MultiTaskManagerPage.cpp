@@ -20,6 +20,7 @@
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
+#include "slic3r/GUI/wxExtensions.hpp"
 #include <vector>
 #include <map>
 #include "slic3r/GUI/MultiMachinePage.hpp"
@@ -334,6 +335,7 @@ void MultiTaskItem::render(wxDC& dc)
     wxSize     size = GetSize();
     wxMemoryDC memdc;
     wxBitmap   bmp(size.x, size.y);
+    set_bitmap_text_scale(bmp, GetDPIScaleFactor());
     memdc.SelectObject(bmp);
     memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
 

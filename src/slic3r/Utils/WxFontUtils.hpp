@@ -9,6 +9,7 @@
 #include <boost/bimap.hpp>
 #include <wx/dc.h>
 #include <wx/font.h>
+#include <wx/string.h>
 #include "libslic3r/Emboss.hpp"
 
 class wxDC;
@@ -47,6 +48,9 @@ public:
     static bool is_bold(const wxFont &font);
 
     static void get_suitable_font_size(int max_height, wxDC &dc);
+
+    // Shrinks the font of `dc` down to 6 pt until `text` fits `max_width`, and returns `text`, ellipsized if it still does not fit.
+    static wxString fit_text_width(const wxString &text, int max_width, wxDC &dc);
 
     /// <summary>
     /// Set italic into wx font

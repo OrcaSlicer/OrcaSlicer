@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <wx/panel.h>
 #include "slic3r/GUI/SelectMachine.hpp"
+#include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
 #include <map>
 #include <wx/simplebook.h>
@@ -302,6 +303,7 @@ void FanOperate::render(wxDC& dc)
     wxSize     size = GetSize();
     wxMemoryDC memdc;
     wxBitmap   bmp(size.x, size.y);
+    set_bitmap_text_scale(bmp, GetDPIScaleFactor());
     memdc.SelectObject(bmp);
     memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
 

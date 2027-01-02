@@ -79,6 +79,9 @@ wxBitmap create_scaled_bitmap(const std::string& bmp_name, wxWindow *win = nullp
     const int px_cnt = 16, const bool grayscale = false, const bool resize = false);
 #endif
 
+// Call before selecting `bmp` into a wxMemoryDC, so that on Windows its text is sized for this DPI scale factor.
+void set_bitmap_text_scale(wxBitmap& bmp, double scale);
+
 wxBitmap* get_default_extruder_color_icon(bool thin_icon = false);
 std::vector<wxBitmap *> get_extruder_color_icons(bool thin_icon = false);
 wxBitmap * get_extruder_color_icon(std::string color, std::string label, int icon_width, int icon_height);

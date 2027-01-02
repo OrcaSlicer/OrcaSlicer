@@ -381,7 +381,7 @@ wxBitmap mixed_filament_chip_bitmap(const DynamicPrintConfig& full, size_t slot,
 // color chips. Text on a transparent bitmap has to go through the graphics-context route, and
 // on MSW that degrades into jagged ClearType-fallback glyphs with fringe halos - the same
 // reason draw_mixed_gradient_plot renders into an opaque buffer (FilamentBitmapUtils.cpp).
-wxBitmap mixed_filament_tab_bitmap(const DynamicPrintConfig& full, size_t slot, int swatch_sz, const wxColour& tab_bg)
+wxBitmap mixed_filament_tab_bitmap(const DynamicPrintConfig& full, size_t slot, int swatch_sz, const wxColour& tab_bg, double scale)
 {
     const std::vector<unsigned int> comps = Slic3r::publish_mixed_components(full, slot);
     if (comps.empty())
@@ -411,6 +411,7 @@ wxBitmap mixed_filament_tab_bitmap(const DynamicPrintConfig& full, size_t slot, 
     std::vector<Piece> pieces;
     bool has_lead = false;
     wxBitmap dummy(1, 1);
+    set_bitmap_text_scale(dummy, scale);
     wxMemoryDC measure_dc;
     measure_dc.SelectObject(dummy);
     measure_dc.SetFont(::Label::Body_12);
@@ -456,6 +457,7 @@ wxBitmap mixed_filament_tab_bitmap(const DynamicPrintConfig& full, size_t slot, 
     // the plain DC on every platform (see the function comment for why the alpha route is
     // avoided); chip bitmaps keep their own alpha and composite cleanly onto the fill.
     wxBitmap composite(width, swatch_sz);
+    set_bitmap_text_scale(composite, scale);
     wxMemoryDC memdc;
     memdc.SelectObject(composite);
     memdc.SetBackground(wxBrush(tab_bg));
@@ -1639,7 +1641,7 @@ size_t PublishSettingsDialog::category_index_for(const wxString& title,
             // bitmap; the text is empty because a TabCtrl item cannot interleave images into
             // its text.
             const DynamicPrintConfig full_cfg = wxGetApp().preset_bundle->full_config();
-            const wxBitmap tab_bmp = mixed_filament_tab_bitmap(full_cfg, source_index, FromDIP(20), target->GetBackgroundColour());
+            const wxBitmap tab_bmp = mixed_filament_tab_bitmap(full_cfg, source_index, FromDIP(20), target->GetBackgroundColour(), target->GetDPIScaleFactor());
             if (tab_bmp.IsOk())
                 target->AppendItem(wxString(), tab_bmp);
             else
@@ -4316,7 +4318,7 @@ void PublishSettingsDialog::refresh_mixed_tab_bitmaps()
         const wxColour tab_bg = section.mixed_tabs->GetBackgroundColour();
         for (size_t i = 0; i < section.mixed_categories.size(); ++i) {
             const Category& category = m_categories[section.mixed_categories[i]];
-            const wxBitmap tab_bmp   = mixed_filament_tab_bitmap(full, category.filament_slot, FromDIP(20), tab_bg);
+            const wxBitmap tab_bmp   = mixed_filament_tab_bitmap(full, category.filament_slot, FromDIP(20), tab_bg, section.mixed_tabs->GetDPIScaleFactor());
             if (tab_bmp.IsOk())
                 section.mixed_tabs->SetItemBitmap(static_cast<unsigned int>(i), tab_bmp);
         }

@@ -231,6 +231,7 @@ void SendDeviceItem::render(wxDC& dc)
     wxSize     size = GetSize();
     wxMemoryDC memdc;
     wxBitmap   bmp(size.x, size.y);
+    set_bitmap_text_scale(bmp, GetDPIScaleFactor());
     memdc.SelectObject(bmp);
     memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
 

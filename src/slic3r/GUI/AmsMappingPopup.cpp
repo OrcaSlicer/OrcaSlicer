@@ -2115,6 +2115,7 @@ void MappingContainer::render(wxDC& dc)
     wxSize     size = GetSize();
     wxMemoryDC memdc;
     wxBitmap   bmp(size.x, size.y);
+    set_bitmap_text_scale(bmp, GetDPIScaleFactor());
     memdc.SelectObject(bmp);
     memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
 
@@ -2520,6 +2521,7 @@ void AmsRMGroup::render(wxDC& dc)
     wxSize     size = GetSize();
     wxMemoryDC memdc;
     wxBitmap   bmp(size.x, size.y);
+    set_bitmap_text_scale(bmp, GetDPIScaleFactor());
     memdc.SelectObject(bmp);
     memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
 
@@ -2601,7 +2603,7 @@ void AmsRMGroup::doRender(wxDC& dc)
 
         int x = size.x / 2;
         int y = size.y / 2;
-        float radius = size.x / 2 - 15.0;
+        float radius = size.x / 2 - FromDIP(15);
         endAngle += ev_angle;
 
         float midAngle = (startAngle + endAngle) / 2;
@@ -2704,6 +2706,7 @@ void AmsHumidityLevelList::render(wxDC& dc)
     wxSize     size = GetSize();
     wxMemoryDC memdc;
     wxBitmap   bmp(size.x, size.y);
+    set_bitmap_text_scale(bmp, GetDPIScaleFactor());
     memdc.SelectObject(bmp);
     memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
 
@@ -2731,9 +2734,14 @@ void AmsHumidityLevelList::doRender(wxDC& dc)
     dc.SetTextForeground(wxColour("#989898"));
     dc.SetFont(::Label::Head_20);
 
-    auto font_top = GetSize().y - dc.GetTextExtent(_L("DRY")).GetHeight();
-    dc.DrawText(_L("DRY"), wxPoint(FromDIP(38), font_top / 2));
-    dc.DrawText(_L("WET"), wxPoint(( GetSize().x - FromDIP(38) -  dc.GetTextExtent(_L("DRY")).GetWidth()), font_top / 2));
+    const int label_width = left - FromDIP(38);
+    // Both are fitted before either is drawn, so that they share the smaller font.
+    const wxString dry = WxFontUtils::fit_text_width(_L("DRY"), label_width, dc);
+    const wxString wet = WxFontUtils::fit_text_width(_L("WET"), label_width, dc);
+
+    auto font_top = GetSize().y - dc.GetTextExtent(dry).GetHeight();
+    dc.DrawText(dry, wxPoint(FromDIP(38), font_top / 2));
+    dc.DrawText(wet, wxPoint(GetSize().x - FromDIP(38) - dc.GetTextExtent(wet).GetWidth(), font_top / 2));
 
 
     //level list

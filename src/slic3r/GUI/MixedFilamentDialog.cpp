@@ -215,7 +215,7 @@ wxColour MixedFilamentDialog::comp_colour(size_t i) const
     return wxColour("#D9D9D9");
 }
 
-static wxBitmap make_alpha_bitmap(int w, int h,
+static wxBitmap make_alpha_bitmap(int w, int h, double scale,
                                   const std::function<void(wxDC& dc)>& draw_fn)
 {
     wxBitmap bmp(w, h);
@@ -230,6 +230,7 @@ static wxBitmap make_alpha_bitmap(int w, int h,
         memset(img.GetAlpha(), 0, w * h);
         bmp = wxBitmap(std::move(img));
     }
+    set_bitmap_text_scale(bmp, scale);
     memdc.SelectObject(bmp);
 #endif
     {
@@ -262,7 +263,7 @@ wxBitmap MixedFilamentDialog::make_swatch_bitmap(size_t idx)
 
     wxBitmap* icon = get_extruder_color_icon(color_hex, label, swatch_sz, swatch_sz);
 
-    return make_alpha_bitmap(bmp_w, bmp_h, [&](wxDC& dc) {
+    return make_alpha_bitmap(bmp_w, bmp_h, GetDPIScaleFactor(), [&](wxDC& dc) {
         if (icon && icon->IsOk())
             dc.DrawBitmap(*icon, pad_left, 0);
     });
@@ -1718,7 +1719,7 @@ void MixedFilamentDialog::update_gradient_direction_items()
 
         wxColour dir_text = StateColor::darkModeColorFor(wxColour("#262E30"));
 
-        return make_alpha_bitmap(bmp_w, bmp_h, [&](wxDC& dc) {
+        return make_alpha_bitmap(bmp_w, bmp_h, GetDPIScaleFactor(), [&](wxDC& dc) {
             dc.SetFont(::Label::Body_13);
 
             auto draw_swatch = [&](int x, size_t idx) {
