@@ -181,6 +181,10 @@ void DropDown::Rescale()
 {
     check_bitmap.msw_rescale();
     arrow_bitmap.msw_rescale();
+    if (subDropDown) { // ORCA the sub list has its own bitmaps. its size is measured each time it opens
+        subDropDown->check_bitmap.msw_rescale();
+        subDropDown->arrow_bitmap.msw_rescale();
+    }
     need_sync = true;
     messureSize();
     paintNow();
