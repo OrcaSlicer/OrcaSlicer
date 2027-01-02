@@ -7,6 +7,7 @@
 #include "Utils.hpp"
 #include "TriangleMesh.hpp"
 
+#include <admesh/stl.h>
 #include <algorithm>
 #include <array>
 #include <Eigen/Geometry>
@@ -1759,26 +1760,47 @@ void TriangleSelector::get_facets(std::vector<indexed_triangle_set>& facets_per_
     }
 }
 
+std::vector<int> TriangleSelector::collect_referenced_vertices(std::vector<stl_vertex> &vertices) const
+{
+    vertices.clear();
+    size_t num_vertices = 0;
+    for (const Vertex &v : m_vertices)
+        if (v.ref_cnt > 0)
+            ++ num_vertices;
+    vertices.reserve(num_vertices);
+    std::vector<int> vertex_map(m_vertices.size(), -1);
+    for (size_t i = 0; i < m_vertices.size(); ++ i)
+        if (const Vertex &v = m_vertices[i]; v.ref_cnt > 0) {
+            vertex_map[i] = int(vertices.size());
+            vertices.emplace_back(v.v);
+        }
+
+    return vertex_map;
+}
+
+void TriangleSelector::get_facets_strict_by_state(std::vector<stl_vertex> &vertices,
+                                                  std::vector<std::vector<stl_triangle_vertex_indices>> &by_state) const
+{
+    const auto vertex_map = collect_referenced_vertices(vertices);
+    for (auto &indices : by_state)
+        indices.clear();
+    for (int i = 0; i < m_orig_size_indices; ++i)
+        get_facets_strict_recursive(m_triangles[i], m_neighbors[i], EnforcerBlockerType::NONE, by_state.data(), by_state.size());
+    for (auto &indices : by_state)
+        for (auto &triangle : indices)
+            for (int i = 0; i < 3; ++i)
+                triangle(i) = vertex_map[triangle(i)];
+}
+
 indexed_triangle_set TriangleSelector::get_facets_strict(EnforcerBlockerType state, std::vector<int> *out_source) const
 {
     indexed_triangle_set out;
     if (out_source)
         out_source->clear();
 
-    size_t num_vertices = 0;
-    for (const Vertex &v : m_vertices)
-        if (v.ref_cnt > 0)
-            ++ num_vertices;
-    out.vertices.reserve(num_vertices);
-    std::vector<int> vertex_map(m_vertices.size(), -1);
-    for (size_t i = 0; i < m_vertices.size(); ++ i)
-        if (const Vertex &v = m_vertices[i]; v.ref_cnt > 0) {
-            vertex_map[i] = int(out.vertices.size());
-            out.vertices.emplace_back(v.v);
-        }
-
+    const auto vertex_map = collect_referenced_vertices(out.vertices);
     for (int itriangle = 0; itriangle < m_orig_size_indices; ++ itriangle) {
-        this->get_facets_strict_recursive(m_triangles[itriangle], m_neighbors[itriangle], state, out.indices);
+        this->get_facets_strict_recursive(m_triangles[itriangle], m_neighbors[itriangle], state, &out.indices, 1);
         // Everything the recursion just appended came from this original triangle, whatever depth it
         // was split to. Recording it here keeps the recursive helpers untouched.
         if (out_source)
@@ -1796,16 +1818,17 @@ void TriangleSelector::get_facets_strict_recursive(
     const Triangle                              &tr,
     const Vec3i32                                 &neighbors,
     EnforcerBlockerType                          state,
-    std::vector<stl_triangle_vertex_indices>    &out_triangles) const
+    std::vector<stl_triangle_vertex_indices>    *out_triangles,
+    size_t                                       count) const
 {
     if (tr.is_split()) {
         for (int i = 0; i <= tr.number_of_split_sides(); ++ i)
             this->get_facets_strict_recursive(
                 m_triangles[tr.children[i]],
                 this->child_neighbors(tr, neighbors, i),
-                state, out_triangles);
-    } else if (tr.get_state() == state)
-        this->get_facets_split_by_tjoints({tr.verts_idxs[0], tr.verts_idxs[1], tr.verts_idxs[2]}, neighbors, out_triangles);
+                state, out_triangles, count);
+    } else if (const size_t index = size_t(int(tr.get_state()) - int(state)); index < count)
+        this->get_facets_split_by_tjoints({tr.verts_idxs[0], tr.verts_idxs[1], tr.verts_idxs[2]}, neighbors, out_triangles[index]);
 }
 
 void TriangleSelector::get_facets_split_by_tjoints(const Vec3i32 &vertices, const Vec3i32 &neighbors, std::vector<stl_triangle_vertex_indices> &out_triangles) const

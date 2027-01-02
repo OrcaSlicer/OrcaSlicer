@@ -4,6 +4,7 @@
 // #define PRUSASLICER_TRIANGLE_SELECTOR_DEBUG
 
 
+#include <admesh/stl.h>
 #include <array>
 #include <cassert>
 #include <cereal/access.hpp>
@@ -426,6 +427,9 @@ public:
     // paint - the pieces of a triangle a brush stroke only partly covered - across a refinement of
     // the same surface, instead of having to round each source triangle to wholly painted or not.
     indexed_triangle_set get_facets_strict(EnforcerBlockerType state, std::vector<int> *out_source = nullptr) const;
+    // Strict facets for consecutive paint states share one vertex array.
+    void get_facets_strict_by_state(std::vector<stl_vertex> &vertices,
+                                    std::vector<std::vector<stl_triangle_vertex_indices>> &by_state) const;
     // Get edges around the selected area by seed fill.
     std::vector<Vec2i32> get_seed_fill_contour() const;
 
@@ -644,11 +648,13 @@ private:
     bool verify_triangle_midpoints(const Triangle& tr) const;
 #endif // NDEBUG
 
+    std::vector<int> collect_referenced_vertices(std::vector<stl_vertex> &vertices) const;
     void get_facets_strict_recursive(
         const Triangle                              &tr,
         const Vec3i32                                 &neighbors,
         EnforcerBlockerType                          state,
-        std::vector<stl_triangle_vertex_indices>    &out_triangles) const;
+        std::vector<stl_triangle_vertex_indices>    *out_triangles,
+        size_t                                       count) const;
     void get_facets_split_by_tjoints(const Vec3i32 &vertices, const Vec3i32 &neighbors, std::vector<stl_triangle_vertex_indices> &out_triangles) const;
 
     void get_seed_fill_contour_recursive(int facet_idx, const Vec3i32 &neighbors, const Vec3i32 &neighbors_propagated, std::vector<Vec2i32> &edges_out) const;
