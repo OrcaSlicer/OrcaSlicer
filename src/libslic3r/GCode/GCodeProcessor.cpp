@@ -426,6 +426,8 @@ void GCodeProcessor::TimeMachine::reset()
     first_layer_time = 0.0f;
     prepare_time = 0.0f;
     m_additional_time_buffer.clear();
+    m_blocks_seen = 0;
+    m_wait_after_last_move = 0.0f;
 }
 
 static void planner_forward_pass_kernel(const GCodeProcessor::TimeBlock& prev, GCodeProcessor::TimeBlock& curr)
@@ -609,6 +611,11 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
 {
     if (!enabled)
         return;
+    if (blocks.size() > m_blocks_seen)
+        m_wait_after_last_move = 0.0f;
+    m_blocks_seen = blocks.size();
+    if (target_move_type == EMoveType::Noop)
+        m_wait_after_last_move += additional_time;
     // Drain buffered delays on the final pass, even with no motion left.
     // A trailing filament change has no later move to receive its time.
     const bool drain_final = is_final && !m_additional_time_buffer.empty();
@@ -788,7 +795,8 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
             // dropping it. Deliberately NOT attributed to any move vertex, so a stray
             // filament-change delay can never leak into an extrusion role's time.
             // (BambuStudio drops the remainder here.)
-            float leftover = 0.0f;
+            // Leaves out the buffered waits that no move follows, which run once the print is done.
+            float leftover = -m_wait_after_last_move;
             for (size_t i = additional_buffer_idx; i < additional_buffer.size(); ++i)
                 leftover += additional_buffer[i].second;
             BOOST_LOG_TRIVIAL(debug) << "calculate_time(is_final): leftover=" << leftover
@@ -800,6 +808,8 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
                                             additional_buffer.begin() + additional_buffer_idx,
                                             additional_buffer.end());
         }
+    } else {
+        m_wait_after_last_move = 0.0f;
     }
 
     if (keep_last_n_blocks) {
@@ -814,6 +824,7 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
     } else {
         blocks.clear();
     }
+    m_blocks_seen = blocks.size();
 }
 
 void GCodeProcessor::TimeProcessor::reset()

@@ -334,6 +334,37 @@ TEST_CASE("Trailing tool change at end of file is drained, not dropped", "[GCode
     REQUIRE_THAT(sum_tool_change_time(r_zero), WithinAbs(0.0, 1e-9));
 }
 
+TEST_CASE("A wait after the last move is left out of the print time", "[GCodeTiming][Regression]")
+{
+    const std::string wait = GENERATE("M400 S180\n", "M400 P180000\n", "G4 S180\n");
+    CAPTURE(wait);
+    auto estimate = [](const std::string &after_last_move) {
+        // M400 S0 empties the move queue, so the waits after it stay buffered.
+        const std::string gcode = "G1 X10 Y0 Z0.2 F6000\nG1 X10 Y10\nM400 S0\n" + after_last_move;
+        GCodeProcessor processor;
+        run_processor(processor, make_config(10.0, 5.0, 0.0), gcode.c_str());
+        return processor.get_time(PrintEstimatedStatistics::ETimeMode::Normal);
+    };
+
+    const double without_wait = estimate("");
+    CHECK_THAT(estimate(wait + wait), WithinAbs(without_wait, 1e-2));
+    CHECK_THAT(estimate(wait + "G1 X0 Y10\nG1 X0 Y0\n") - estimate("G1 X0 Y10\nG1 X0 Y0\n"), WithinAbs(180.0, 1e-2));
+}
+
+TEST_CASE("A wait during the print counts when it is still buffered at the end of the file", "[GCodeTiming][Regression]")
+{
+    auto estimate = [](const std::string &wait) {
+        // G4 S3 is matched to the tool change's move, which keeps the tool change buffered ahead of later waits.
+        const std::string gcode = "G4 S3\nT0\nG1 X10 Y0 Z0.2 F6000\nG4 S0\nG1 X10 Y10\nG1 X0 Y10\n" + wait +
+                                  "G1 X0 Y0\nG1 X10 Y0\nM400 S0\nM400 S180\nM400 S180\n";
+        GCodeProcessor processor;
+        run_processor(processor, make_config(10.0, 5.0, 0.0), gcode.c_str());
+        return processor.get_time(PrintEstimatedStatistics::ETimeMode::Normal);
+    };
+
+    CHECK_THAT(estimate("G4 S60\n") - estimate("G4 S0\n"), WithinAbs(60.0, 1e-2));
+}
+
 TEST_CASE("Carried-forward tool-change delay reaches the total without polluting roles", "[GCodeTiming]")
 {
     // A wildcard dwell delay is buffered ahead of the tool-change delay, so when the blocks
