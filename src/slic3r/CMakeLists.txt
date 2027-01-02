@@ -619,6 +619,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrintOptionsDialog.hpp
     GUI/PrivacyUpdateDialog.cpp
     GUI/PrivacyUpdateDialog.hpp
+    GUI/PrusaConnectLocalDialogs.cpp
+    GUI/PrusaConnectLocalDialogs.hpp
     GUI/ProgressStatusBar.cpp
     GUI/ProgressStatusBar.hpp
     GUI/Project.cpp
@@ -990,6 +992,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/PrintHost.hpp
     Utils/Process.cpp
     Utils/Process.hpp
+    Utils/PrusaConnectLocal.cpp
+    Utils/PrusaConnectLocal.hpp
     Utils/RaycastManager.cpp
     Utils/RaycastManager.hpp
     Utils/Repetier.cpp

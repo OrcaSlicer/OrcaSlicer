@@ -311,12 +311,14 @@
 
 #include "PhysicalPrinterDialog.hpp"
 #include "PrintHostDialogs.hpp"
+#include "PrusaConnectLocalDialogs.hpp"
 #include "PlateSettingsDialog.hpp"
 #include "DailyTips.hpp"
 #include "CreatePresetsDialog.hpp"
 #include "FileArchiveDialog.hpp"
 #include "../Utils/Http.hpp"
 #include "../Utils/OrcaCloudServiceAgent.hpp"
+#include "../Utils/PrusaConnectLocal.hpp"
 #include "StepMeshDialog.hpp"
 #include "GeometryImportDialog.hpp"
 #include "libslic3r/Format/ImportNames.hpp"
@@ -21241,6 +21243,11 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
                                                                    std::move(slots),
                                                                    project_filaments,
                                                                    cfg.opt_bool("manual_filament_change"));
+        } else if (const auto* connect_local = dynamic_cast<PrusaConnectLocal*>(upload_job.printhost.get()); connect_local != nullptr) {
+            pDlg = make_prusa_connect_local_send_dialog(this, *connect_local, *physical_printer_config, default_output_file,
+                                                        config->get_bool("open_device_tab_post_upload"));
+            if (pDlg == nullptr)
+                return;
         } else {
             pDlg = std::make_unique<PrintHostSendDialog>(default_output_file, upload_job.printhost->get_post_upload_actions(), groups,
                                                          storage_paths, storage_names, config->get_bool("open_device_tab_post_upload"));
@@ -21270,8 +21277,9 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         }
     }
 
-    // Show "Is printer clean" dialog for PrusaConnect - Upload and print.
-    if (std::string(upload_job.printhost->get_name()) == "PrusaConnect" && upload_job.upload_data.post_action == PrintHostPostUploadAction::StartPrint) {
+    // Show "Is printer clean" dialog for PrusaConnect and Prusa Connect Local - Upload and print.
+    const std::string host_name = upload_job.printhost->get_name();
+    if ((host_name == "PrusaConnect" || host_name == "Prusa Connect Local") && upload_job.upload_data.post_action == PrintHostPostUploadAction::StartPrint) {
         GUI::MessageDialog dlg(nullptr, _L("Is the printer ready? Is the print sheet in place, empty and clean?"), _L("Upload and Print"), wxOK | wxCANCEL);
         if (dlg.ShowModal() != wxID_OK)
             return;
