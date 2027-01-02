@@ -17,6 +17,7 @@ add_executable(${_TEST_NAME}_tests
     test_auto_flow_cali_rule.cpp
     test_ext_spool_listing.cpp
     test_device_access.cpp
+    test_lan_device_pool.cpp
     test_moonraker_printer_agent.cpp
     test_moonraker_filament_sources.cpp
     test_snapmaker_filament_match.cpp
