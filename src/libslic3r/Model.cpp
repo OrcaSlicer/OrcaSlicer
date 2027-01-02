@@ -66,6 +66,7 @@
 
 #include "SVG.hpp"
 #include <Eigen/Dense>
+#include <Eigen/Geometry>
 #include <array>
 #include <functional>
 #include <vector>
@@ -4230,16 +4231,44 @@ double ModelInstance::get_auto_brim_width() const
     return get_auto_brim_width(DeltaT, adhcoeff);
 }
 
+// The angle the instance is turned about the bed's Z axis, away from the orientation it is arranged from.
+// Measured on the matrix, since the extracted Euler angles spread a turn about Z over all three angles
+// when the instance is mirrored, turned past 180 degrees or lies on its side.
+static double arrange_rotation(const Transform3d &matrix)
+{
+    for (int axis = 0; axis < 3; ++axis) {
+        const Vec3d  dir    = matrix.linear().col(axis);
+        const double length = std::hypot(dir.x(), dir.y());
+        // An axis that stands upright does not show the turn.
+        if (length > 1e-6 * dir.norm())
+            return std::atan2(dir.y(), dir.x());
+    }
+    return 0.;
+}
+
+void ModelInstance::apply_arrange_result(const Vec2d &offs, double rotation)
+{
+    Transform3d  matrix = m_transformation.get_matrix();
+    const double turn   = rotation - arrange_rotation(matrix);
+    if (turn != 0.)
+        matrix.linear() = Eigen::AngleAxisd(turn, Vec3d::UnitZ()).toRotationMatrix() * matrix.linear();
+    m_transformation.set_matrix(matrix);
+    set_offset(X, unscale<double>(offs(X)));
+    set_offset(Y, unscale<double>(offs(Y)));
+    this->object->invalidate_bounding_box();
+}
+
 void ModelInstance::get_arrange_polygon(void *ap, const Slic3r::DynamicPrintConfig &config_global) const
 {
 //    static const double SIMPLIFY_TOLERANCE_MM = 0.1;
 
-    Vec3d rotation = get_rotation();
-    rotation.z()   = 0.;
-    Geometry::Transformation t(m_transformation);
-    t.set_offset(get_offset().z() * Vec3d::UnitZ());
-    t.set_rotation(rotation);
-    Polygon p = get_object()->convex_hull_2d(t.get_matrix());
+    const double rotation = arrange_rotation(get_matrix());
+    Transform3d  t        = Transform3d::Identity();
+    t.linear() = Eigen::AngleAxisd(-rotation, Vec3d::UnitZ()).toRotationMatrix() * get_matrix().linear();
+    // Drop the rounding noise of the turn, so the polygon is the same whichever way the instance is turned.
+    t.linear() = (t.linear() * 1e9).array().round().matrix() / 1e9;
+    t.translation().z() = get_offset(Z);
+    Polygon p = get_object()->convex_hull_2d(t);
 
 //    if (!p.points.empty()) {
 //        Polygons pp{p};
@@ -4250,7 +4279,7 @@ void ModelInstance::get_arrange_polygon(void *ap, const Slic3r::DynamicPrintConf
     arrangement::ArrangePolygon& ret = *(arrangement::ArrangePolygon*)ap;
     ret.poly.contour = std::move(p);
     ret.translation  = Vec2crd{scaled(get_offset(X)), scaled(get_offset(Y))};
-    ret.rotation     = get_rotation(Z);
+    ret.rotation     = rotation;
 
     //BBS: add materials related information
     ModelVolume *volume = NULL;
