@@ -41,8 +41,13 @@
 
 #include <nlohmann/json.hpp>
 #include <pybind11/gil.h>
+#include <wx/app.h>
+#include <wx/frame.h>
 #include <wx/gdicmn.h>
+#include <wx/init.h>
+#include <wx/string.h>
 #include <wx/types.h>
+#include <wx/utils.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -1453,6 +1458,37 @@ TEST_CASE("window_set sizes a window by what it shows, held to its limits", "[Mc
     // So does a maximum, on one side alone.
     CHECK(frame_size_for({2000, 600}, {0, 0}, wxDefaultSize, wxSize(1600, wxDefaultCoord), limited) == wxSize(1600, 600));
     CHECK(limited);
+}
+
+TEST_CASE("a window is in front of the other windows when it or a window it owns is the foreground window", "[Mcp]")
+{
+#ifndef __WXMSW__
+    SKIP("The foreground window is a Windows notion; elsewhere a window is in front when it is active.");
+#else
+    if (wxTheApp == nullptr)
+        wxApp::SetInstance(new wxApp);
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    {
+        wxFrame frame(nullptr, wxID_ANY, "in front", wxDefaultPosition, wxSize(160, 100));
+        // A frame that is not shown is not in front.
+        CHECK_FALSE(window_in_front(frame));
+
+        frame.Show();
+        raise_window(frame);
+        wxYield();
+        // The window is in front when the foreground window is it or one it owns; whether the system let the raise
+        // take the foreground from the app in use is not the test's to decide.
+        bool foreground = false;
+        for (HWND w = ::GetForegroundWindow(); w != nullptr; w = ::GetWindow(w, GW_OWNER))
+            foreground = foreground || w == frame.GetHWND();
+        CHECK(window_in_front(frame) == foreground);
+
+        frame.Hide();
+        wxYield();
+        CHECK_FALSE(window_in_front(frame));
+    }
+#endif
 }
 
 TEST_CASE("camera_state reads the camera view_set leaves", "[Mcp]")
