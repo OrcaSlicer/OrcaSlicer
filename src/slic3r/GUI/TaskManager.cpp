@@ -237,11 +237,13 @@ int TaskManager::schedule(TaskStateInfo* task)
         [this, task] {
             // Keep both lifecycle callbacks on this per-task worker thread. Plugin observers can
             // therefore associate Started and Finished for one task with a single execution context.
+            const auto& params = task->params();
             LifecycleEventContext start_ctx;
-            start_ctx.name = task->params().project_name;
-            start_ctx.device_id = task->params().dev_id;
+            start_ctx.name = params.project_name;
+            start_ctx.device_id = params.dev_id;
             start_ctx.job_id = std::to_string(task->task_info_id);
             start_ctx.source = "task_manager";
+            start_ctx.set_print_job_mapping(params.plate_index, params.ams_mapping, params.ams_mapping2);
             fire_lifecycle_event(LifecycleEvent::PrintJobStarted, start_ctx);
 
             int result = -1;

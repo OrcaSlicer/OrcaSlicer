@@ -487,7 +487,7 @@ void bind_python_api(pybind11::module_& m)
                "A print host upload ended; code is Ok or Error, with the error in msg.")
         .value("PrintJobStarted", LifecycleEvent::PrintJobStarted,
                "Sending a print job to a printer started; name is the project name, device_id the printer and\n"
-               "source the sender.")
+               "source the sender. See index, ams_mapping and ams_mapping2 for the plate and tray choices.")
         .value("PrintJobFinished", LifecycleEvent::PrintJobFinished,
                "Sending a print job ended; code is Ok, Warn when cancelled, or Error, and msg is \"\", \"cancelled\",\n"
                "\"failed\" or \"exception\".")
@@ -543,8 +543,15 @@ void bind_python_api(pybind11::module_& m)
                       "SendJob* events, and for ProjectDirtyChanged the change that flipped the state: \"plater\",\n"
                       "\"presets\", \"undo_redo\", \"save\" or \"batch\".")
         .def_readonly("index", &LifecycleEventContext::index,
-                      "A 0-based index: the plate for Plate* events, the object for ObjectChanged (when known) and\n"
-                      "object renames, and the part within its object for part renames.")
+                      "A 0-based index: the plate for Plate* and PrintJobStarted (or -1 if unknown), the object for\n"
+                      "ObjectChanged (when known) and object renames, and the part within its object for part renames.")
+        .def_readonly("ams_mapping", &LifecycleEventContext::ams_mapping,
+                      "For PrintJobStarted, the agent's JSON array of tray indices in project filament order.\n"
+                      "A -1 can mean no selection or an external spool. Empty string when unavailable.")
+        .def_readonly("ams_mapping2", &LifecycleEventContext::ams_mapping2,
+                      "For PrintJobStarted, the agent's JSON array of ams_id and slot_id pairs in the same order.\n"
+                      "An ams_id of 254 or 255 with slot_id 0 identifies an external spool. Two 255s mean no\n"
+                      "selection. Empty string when unavailable.")
         .def_readonly("dirty", &LifecycleEventContext::dirty,
                       "For ProjectDirtyChanged, True when the project now has unsaved changes.");
 

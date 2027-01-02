@@ -108,6 +108,18 @@ namespace Slic3r
         // this to the originating Print's cancellation state so dispatch can stop before calling
         // the next capability. It is intentionally not exposed through the Python payload API.
         std::function<bool()> cancellation_check;
+
+        // PrintJobStarted only. Keep the agent's JSON arrays intact: their positions are
+        // project filament indices, and ams_mapping alone loses external spool selections.
+        std::string ams_mapping;
+        std::string ams_mapping2;
+
+        void set_print_job_mapping(int plate_number, const std::string& mapping, const std::string& mapping2)
+        {
+            index        = plate_number > 0 ? plate_number - 1 : -1;
+            ams_mapping  = mapping;
+            ams_mapping2 = mapping2;
+        }
     };
 
     inline std::string lifecycle_event_to_string(LifecycleEvent event)
