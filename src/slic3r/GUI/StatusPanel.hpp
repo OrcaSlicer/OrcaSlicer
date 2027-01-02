@@ -761,6 +761,7 @@ protected:
     AMSMaterialsSetting*                    m_filament_setting_dlg{nullptr};
 
     DeviceErrorDialog* m_print_error_dlg = nullptr;
+    int                m_last_print_error = -1; // the error update_error_message() handled last
     SecondaryCheckDialog* abort_dlg = nullptr;
     SecondaryCheckDialog* con_load_dlg = nullptr;
     MessageDialog *       ctrl_e_hint_dlg             = nullptr;
@@ -814,6 +815,7 @@ protected:
     void on_subtask_abort(wxCommandEvent &event);
     void on_print_error_clean(wxCommandEvent &event);
     void error_info_reset();
+    void close_error_dialog();
     void show_recenter_dialog();
 
     /* axis control */
@@ -941,6 +943,8 @@ protected:
 
 public:
     void update_error_message();
+    // Closes the error dialog once its printer no longer reports an error, e.g. after it was answered on the printer.
+    void close_resolved_error_dialog(const MachineObject* reporting);
 
 public:
     StatusPanel(wxWindow *      parent,

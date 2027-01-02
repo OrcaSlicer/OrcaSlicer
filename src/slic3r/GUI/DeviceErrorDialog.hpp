@@ -94,6 +94,7 @@ public:
 
 public:
     wxString show_error_code(int error_code);
+    const MachineObject* machine() const { return m_obj; }
     void     set_action_json(const nlohmann::json &action_json) { m_action_json = action_json; }
 
 protected:

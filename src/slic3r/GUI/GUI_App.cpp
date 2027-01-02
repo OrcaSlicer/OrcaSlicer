@@ -2519,6 +2519,7 @@ void GUI_App::init_networking_callbacks()
                     } else {
                         obj->parse_json("cloud", msg, true);
                     }
+                    MonitorPanel::on_machine_report(obj);
                 }
 
                 if (GUI::wxGetApp().plater())
@@ -2561,6 +2562,7 @@ void GUI_App::init_networking_callbacks()
 
                 if (MachineObject* obj = m_device_manager->get_my_machine(dev_id)) {
                     obj->parse_json("lan", msg);
+                    MonitorPanel::on_machine_report(obj);
                     // Orca: skip it if it doesn't support subscription based filament sync
                     if (this->m_device_manager->get_selected_machine() == obj &&
                         m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription) {

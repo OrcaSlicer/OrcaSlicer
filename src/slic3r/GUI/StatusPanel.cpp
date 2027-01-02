@@ -3725,13 +3725,12 @@ void StatusPanel::update_error_message()
 {
     if (!obj) return;
 
-    static int last_error = -1;
-
     if (obj->print_error <= 0) {
         error_info_reset();
-    } else if (obj->print_error != last_error) {
+        close_error_dialog();
+    } else if (obj->print_error != m_last_print_error) {
         /* clear old dialog */
-        if (m_print_error_dlg) { delete m_print_error_dlg; }
+        close_error_dialog();
 
         /* show device error message*/
         m_print_error_dlg = new DeviceErrorDialog(obj, this);
@@ -3742,7 +3741,24 @@ void StatusPanel::update_error_message()
         if(!error_msg.IsEmpty()) { m_project_task_panel->show_error_msg(error_msg); }
     }
 
-    last_error = obj->print_error;
+    m_last_print_error = obj->print_error;
+}
+
+void StatusPanel::close_resolved_error_dialog(const MachineObject* reporting)
+{
+    if (!m_print_error_dlg || m_print_error_dlg->machine() != reporting || reporting->print_error > 0) return;
+
+    close_error_dialog();
+    m_last_print_error = reporting->print_error; // the same error may come back before the next update
+}
+
+void StatusPanel::close_error_dialog()
+{
+    if (!m_print_error_dlg) return;
+
+    // Not Close(), which would tell the printer that the user dismissed the error
+    m_print_error_dlg->Destroy();
+    m_print_error_dlg = nullptr;
 }
 
 void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
