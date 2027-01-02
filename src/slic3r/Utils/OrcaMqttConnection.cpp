@@ -242,6 +242,7 @@ struct OrcaMqttConnection::Session
             with_ws([this](auto& stream) {
                 auto& lowest = beast::get_lowest_layer(stream);
                 lowest.expires_after(timing.setup_timeout);
+                connecting = true;
                 lowest.async_connect(endpoints, [this](const boost::system::error_code& connect_error, const tcp::endpoint&) { on_connect(connect_error); });
             });
         });
@@ -249,6 +250,7 @@ struct OrcaMqttConnection::Session
 
     void on_connect(const boost::system::error_code& ec)
     {
+        connecting = false;
         if (dead())
             return;
         if (ec)
@@ -615,10 +617,13 @@ struct OrcaMqttConnection::Session
         io.stop();
     }
 
-    // Run the cancellations the close caused, so no handler stays queued.
+    // Closes the session, then runs the handlers that the close cancelled unless a connect is pending.
     void finish()
     {
         shutdown();
+        // On Windows, running a connect that succeeded before the close makes Asio use the closed socket.
+        if (connecting)
+            return;
         io.restart();
         io.poll();
     }
@@ -644,6 +649,7 @@ struct OrcaMqttConnection::Session
     std::optional<PlainWebSocket>    ws;
     MqttConnection                   mqtt;
     PacketSizeGuard                  size_guard;
+    bool                             connecting  = false;
     bool                             writing     = false;
     bool                             flush_wanted = false; // stop() waits for the queued writes
     bool                             ping_armed  = false;

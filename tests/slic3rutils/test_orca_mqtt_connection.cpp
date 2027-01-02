@@ -5,6 +5,10 @@
 #include "orca_mqtt_mock_broker.hpp"
 #include "test_utils.hpp"
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/address_v4.hpp>
+#include <boost/asio/ip/tcp.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -24,6 +28,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace Slic3r {
 // Reaches the connection's test hooks.
@@ -46,6 +54,11 @@ struct OrcaMqttConnectionTestAccess {
     }
     // The connection's state lock, for holding the worker where it needs it.
     static std::unique_lock<std::mutex> hold_state_lock(OrcaMqttConnection& connection) { return std::unique_lock<std::mutex>(connection.mutex); }
+    static void post_to_worker(OrcaMqttConnection& connection, std::function<void()> work)
+    {
+        connection.post_to_session([work = std::move(work)](OrcaMqttConnection::Session&) { work(); });
+    }
+    static bool is_stopping(OrcaMqttConnection& connection) { return connection.stopping.load(); }
     static void forget_connack_rc(OrcaMqttConnection& connection) { connection.m_last_connack_rc.store(-1); }
     // What signal_stop() does under that lock, without waiting for it.
     static void mark_stopping(OrcaMqttConnection& connection)
@@ -512,6 +525,60 @@ TEST_CASE("last_connack_rc is kept across transport failures and cleared by a re
 
     CHECK_FALSE(connection.start(lan_config(broker), inbox.message_handler(), inbox.state_handler()));
     CHECK(connection.last_connack_rc() == -1);
+}
+
+TEST_CASE("a socket that connects while its session is being stopped is not used after it is closed", "[OrcaMqtt]")
+{
+#ifdef _WIN32
+    // From here on, using a closed handle ends this process.
+    PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY strict{};
+    strict.RaiseExceptionOnInvalidHandleReference = 1;
+    strict.HandleExceptionsPermanentlyEnabled     = 1;
+    // Looked up by name, as the headers only declare it for a Windows 8 target.
+    using SetPolicy       = BOOL(WINAPI*)(PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
+    const auto set_policy = reinterpret_cast<SetPolicy>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessMitigationPolicy"));
+    REQUIRE(set_policy != nullptr);
+    REQUIRE(set_policy(ProcessStrictHandleCheckPolicy, &strict, sizeof(strict)));
+#endif
+    using boost::asio::ip::tcp;
+    boost::asio::io_context io;
+    tcp::acceptor           listener(io, tcp::v4());
+#ifdef _WIN32
+    // The client's connect stays pending until accept().
+    const BOOL conditional = TRUE;
+    REQUIRE(setsockopt(listener.native_handle(), SOL_SOCKET, SO_CONDITIONAL_ACCEPT, reinterpret_cast<const char*>(&conditional), sizeof(conditional)) == 0);
+#endif
+    listener.bind(tcp::endpoint(boost::asio::ip::address_v4::loopback(), 0));
+    listener.listen();
+
+    Inbox              inbox;
+    std::promise<void> held;
+    std::promise<void> release;
+    OrcaMqttConnection connection;
+
+    OrcaMqttConnection::Config config;
+    config.url = "ws://127.0.0.1:" + std::to_string(listener.local_endpoint().port()) + "/mqtt";
+    auto first = std::async(std::launch::async, [&] { return connection.start(config, inbox.message_handler(), inbox.state_handler()); });
+    listener.wait(tcp::acceptor::wait_read); // the client is connecting
+
+    OrcaMqttConnectionTestAccess::post_to_worker(connection, [&] {
+        held.set_value();
+        release.get_future().wait_for(kWait);
+    });
+    REQUIRE(held.get_future().wait_for(kWait) == std::future_status::ready);
+    auto second = std::async(std::launch::async, [&] { return connection.start({}, inbox.message_handler(), inbox.state_handler()); });
+    // The session has to be stopped before its connect succeeds.
+    while (!OrcaMqttConnectionTestAccess::is_stopping(connection))
+        std::this_thread::yield();
+    OrcaMqttConnectionTestAccess::hold_state_lock(connection); // free once signal_stop() has stopped the session
+    const tcp::socket accepted = listener.accept();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // lets the client's connect complete
+    release.set_value();
+
+    CHECK_FALSE(first.get());
+    CHECK_FALSE(second.get()); // it has no url
+    connection.stop();
+    CHECK(OrcaMqttConnectionTestAccess::live_sessions() == 0);
 }
 
 TEST_CASE("the first outcome is the return of start and later ones go to the state handler", "[OrcaMqtt]")
