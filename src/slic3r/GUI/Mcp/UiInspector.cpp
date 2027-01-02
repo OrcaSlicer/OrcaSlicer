@@ -89,6 +89,7 @@
 #include <wx/menu.h>
 #include <wx/mousestate.h>
 #include <wx/notebook.h>
+#include <wx/panel.h>
 #include <wx/popupwin.h>
 #include <wx/radiobut.h>
 #include <wx/scrolwin.h>
@@ -96,6 +97,7 @@
 #include <wx/slider.h>
 #include <wx/spinbutt.h>
 #include <wx/spinctrl.h>
+#include <wx/statbmp.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #include <wx/tglbtn.h>
@@ -174,7 +176,30 @@ bool is_default_name(const std::string& name, const wxWindow* w)
     return defaults.count(name) != 0 || name == short_class(w);
 }
 
+wxString tooltip_name(wxWindow* w)
+{
+    wxString name = w->GetToolTipText().BeforeFirst('\n');
+    if (name.StartsWith(_L("parameter name") + ": "))
+        name.clear();
+    return name;
+}
+
+bool is_tooltip_widget(wxWindow* w)
+{
+    if (!w->GetChildren().empty() || tooltip_name(w).Trim().empty())
+        return false;
+    return dynamic_cast<wxStaticBitmap*>(w) != nullptr || dynamic_cast<wxPanel*>(w) != nullptr;
+}
+
 } // namespace
+
+wxString own_label(wxWindow* w)
+{
+    wxString label = w->GetLabel();
+    if (label == w->GetName() && is_default_name(into_u8(label), w))
+        label.clear();
+    return label;
+}
 
 std::string kind_of(wxWindow* w)
 {
@@ -218,11 +243,13 @@ std::string kind_of(wxWindow* w)
         return "tabs";
     if (dynamic_cast<wxStaticText*>(w) != nullptr)
         return "label";
+    if (is_tooltip_widget(w))
+        return "control";
     // Custom-drawn controls (Orca's StaticBox family and the like) show a label but have no
     // class of their own here. Windows gives a window created without a label its name as its text,
     // so a label that is the window's own default name (a bare panel's "panel") is none.
-    const wxString label = w->GetLabel();
-    if (w->GetChildren().empty() && !label.empty() && !(label == w->GetName() && is_default_name(into_u8(label), w)))
+    const wxString label = own_label(w);
+    if (w->GetChildren().empty() && !label.empty())
         return "control";
     return {};
 }
@@ -390,7 +417,7 @@ std::string row_label(wxWindow* w)
     wxWindow*    best    = nullptr;
     int          best_dx = INT_MAX;
     for (wxWindow* sib : parent->GetChildren()) {
-        if (sib == w || !sib->IsShown() || sib->GetLabel().Trim().empty())
+        if (sib == w || !sib->IsShown() || own_label(sib).Trim().empty())
             continue;
         if (dynamic_cast<wxStaticText*>(sib) == nullptr && kind_of(sib) != "control")
             continue;
@@ -404,7 +431,7 @@ std::string row_label(wxWindow* w)
     }
     if (best == nullptr)
         return {};
-    wxString label = best->GetLabel();
+    wxString label = own_label(best);
     label.Replace("\n", " ");
     return into_u8(label.Trim().Trim(false));
 }
@@ -431,7 +458,7 @@ std::string label_of(wxWindow* w)
     // a unit ("mm") or nothing.
     const std::string kind = kind_of(w);
     if (kind == "text" || kind == "spin" || kind == "combo" || kind == "choice" || kind == "slider" || kind == "toggle" ||
-        ((kind == "checkbox" || kind == "radio") && w->GetLabel().Trim().empty())) {
+        ((kind == "checkbox" || kind == "radio") && own_label(w).Trim().empty())) {
         if (const std::string key = option_key_of(w); !key.empty())
             if (std::string l = option_label(key); !l.empty())
                 return l;
@@ -440,19 +467,16 @@ std::string label_of(wxWindow* w)
     }
     // A text field with neither takes its hint less the closing dots, before a text control's GetLabel() (its text on
     // Windows) and its tooltip, after a TextInput's own label (a unit); a TextInput's inner field takes none.
-    const bool own_label = dynamic_cast<::TextInput*>(w) != nullptr && !w->GetLabel().Trim().empty();
-    if (kind == "text" && !own_label && dynamic_cast<::TextInput*>(w->GetParent()) == nullptr)
+    const bool text_input_has_own_label = dynamic_cast<::TextInput*>(w) != nullptr && !own_label(w).Trim().empty();
+    if (kind == "text" && !text_input_has_own_label && dynamic_cast<::TextInput*>(w->GetParent()) == nullptr)
         if (wxTextEntry* te = text_entry(w); te != nullptr && !te->GetHint().Trim().empty()) {
             wxString hint = te->GetHint().Trim(), bare;
             return into_u8(hint.EndsWith("...", &bare) || hint.EndsWith(wxString::FromUTF8("\xE2\x80\xA6"), &bare) ? bare : hint);
         }
-    wxString label = w->GetLabel();
-    if (label.Trim().Trim(false).empty() && dynamic_cast<wxStaticText*>(w) == nullptr) {
-        // Icon buttons say what they do in their tooltip.
-        label = w->GetToolTipText().BeforeFirst('\n');
-        if (label.StartsWith(_L("parameter name") + ": "))
-            label.clear();
-    }
+    const bool tooltip_widget = is_tooltip_widget(w);
+    wxString   label = tooltip_widget ? tooltip_name(w) : own_label(w);
+    if (!tooltip_widget && label.Trim().Trim(false).empty() && dynamic_cast<wxStaticText*>(w) == nullptr)
+        label = tooltip_name(w);
     label.Replace("\n", " ");
     return into_u8(wxStripMenuCodes(label));
 }

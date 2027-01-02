@@ -343,7 +343,7 @@ private:
             return content(w, "[" + std::to_string(gauge->GetRange() > 0 ? gauge->GetValue() * 100 / gauge->GetRange() : 0) + "%]");
         if (kind == "checkbox" || kind == "toggle" || kind == "radio") {
             const std::string mark  = toggle_mark(w, kind);
-            const std::string label = into_u8(wxStripMenuCodes(w->GetLabel()).Trim().Trim(false));
+            const std::string label = into_u8(wxStripMenuCodes(own_label(w)).Trim().Trim(false));
             if (!label.empty()) {
                 std::optional<MessageCell> cell = content(w, mark + " " + label, disabled);
                 cell->marked = true;
@@ -374,7 +374,7 @@ private:
         if (kind == "list")
             return list(w);
         if (kind == "label" || kind == "control")
-            return content(w, into_u8(w->GetLabel()));
+            return content(w, into_u8(own_label(w)));
         return std::nullopt;
     }
 
