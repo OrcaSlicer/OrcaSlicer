@@ -65,6 +65,9 @@ class MyPage(orca.pages.PagesPluginCapabilityBase):
 - `on_message(data)` runs on the UI thread when the page calls `window.orca.postMessage(data)`.
   `data` is decoded from JSON.
 - `post_message(data)` sends a JSON-compatible value to the page's `orca.onMessage` handlers.
+- `page_id` is this page's tab id, `plugin.<plugin_key>.<page name>`, for `orca.host.ui.show_page()`.
+- `show_page()` brings this page's tab to the front: `orca.host.ui.show_page(self.page_id)`. It does
+  nothing while the page is disabled.
 - The page bridge is `window.orca.postMessage` / `window.orca.onMessage` only
   (`src/slic3r/plugin/host/PluginPages.cpp`). It is injected only into the top-level page.
 

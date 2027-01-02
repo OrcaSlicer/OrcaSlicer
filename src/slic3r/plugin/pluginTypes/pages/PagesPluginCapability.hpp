@@ -22,6 +22,10 @@ public:
     virtual std::string get_icon() { return {}; }
 
     void post_message(std::string message);
+    // This page's tab id, "plugin.<plugin_key>.<page name>".
+    std::string page_id() const;
+    // orca.host.ui.show_page(page_id()).
+    void show_page();
     void set_message_sender(std::function<void(const std::string&)> sender);
     void clear_message_sender();
 
