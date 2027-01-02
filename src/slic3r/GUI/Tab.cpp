@@ -7616,17 +7616,14 @@ void TabPrinter::toggle_options()
         toggle_option("machine_max_acceleration_travel", !gcf_is_marlin_legacy && !gcf_is_klipper, 0, travel_acceleration_reason);
         toggle_option("machine_max_junction_deviation", gcf_is_marlin_firmware, 0, marlin_firmware_reason);
 
-        // Check if junction deviation value is non-zero and firmware is Marlin
+        // Check the junction deviation shown for the active printer variant.
         bool enable_jerk = !gcf_is_marlin_firmware;
         const wxString junction_deviation_jerk_reason = _L("Jerk limits are unavailable while Marlin uses nonzero junction deviation.");
         if (gcf_is_marlin_firmware) {
             const auto *junction_deviation = m_config->option<ConfigOptionFloats>("machine_max_junction_deviation");
-            if (junction_deviation != nullptr) {
-                const auto &values = junction_deviation->values;
-                enable_jerk = std::all_of(values.begin(), values.end(), [](double val) { return val == 0.0; });
-            } else {
-                enable_jerk = true;
-            }
+            const size_t index = size_t(std::max(m_last_resolved_column, 0)) * 2;
+            enable_jerk = junction_deviation == nullptr || junction_deviation->values.empty() ||
+                          junction_deviation->get_at(index) == 0.0;
         }
         toggle_option("machine_max_jerk_x", enable_jerk, 0, junction_deviation_jerk_reason);
         toggle_option("machine_max_jerk_y", enable_jerk, 0, junction_deviation_jerk_reason);

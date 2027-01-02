@@ -1033,8 +1033,23 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     bool machine_supports_junction_deviation = false;
     if (gcf_is_marlin_firmware) {
-        if (const auto *machine_jd = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("machine_max_junction_deviation")) {
-            machine_supports_junction_deviation = !machine_jd->values.empty() && machine_jd->values.front() > 0.0;
+        const auto &printer = preset_bundle->printers.get_edited_preset().config;
+        const auto *machine_jd = printer.option<ConfigOptionFloats>("machine_max_junction_deviation");
+        const auto *printer_variants = printer.option<ConfigOptionStrings>("printer_extruder_variant");
+        const auto *printer_ids = printer.option<ConfigOptionInts>("printer_extruder_id");
+        const auto *process_variants = config->option<ConfigOptionStrings>("print_extruder_variant");
+        const auto *process_ids = config->option<ConfigOptionInts>("print_extruder_id");
+        int printer_index = machine_jd && machine_jd->values.size() <= 2 ? 0 : -1;
+        if (printer_variants && process_variants && variant_index >= 0 &&
+            size_t(variant_index) < process_variants->values.size()) {
+            const int extruder_id = process_ids && size_t(variant_index) < process_ids->values.size() ?
+                                        process_ids->values[variant_index] : -1;
+            printer_index = find_variant_index(process_variants->values[variant_index], extruder_id,
+                                               printer_variants->values, printer_ids ? printer_ids->values : std::vector<int>{});
+        }
+        if (machine_jd && printer_index >= 0) {
+            const size_t index = size_t(printer_index) * 2;
+            machine_supports_junction_deviation = index < machine_jd->values.size() && machine_jd->values[index] > 0.0;
         }
     }
     toggle_line("default_junction_deviation", gcf_is_marlin_firmware, variant_index, _L("This setting requires the Marlin firmware G-code flavor."));
