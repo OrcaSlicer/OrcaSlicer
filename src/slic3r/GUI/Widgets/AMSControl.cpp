@@ -147,7 +147,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
 
     m_sizer_ams_option = new wxBoxSizer(wxHORIZONTAL);
     m_sizer_option_left = new wxBoxSizer(wxHORIZONTAL);
-    m_sizer_option_mid = new wxBoxSizer(wxHORIZONTAL);
+    m_sizer_option_mid = new wxBoxSizer(wxVERTICAL);
     m_sizer_option_right = new wxBoxSizer(wxHORIZONTAL);
 
     auto m_panel_option_left    = new wxPanel(m_amswin);
@@ -183,13 +183,14 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
 
     /*option mid*/
     m_extruder = new AMSextruder(m_amswin, wxID_ANY, m_total_ext_count, wxDefaultPosition, AMS_EXTRUDER_SIZE);
-    m_sizer_option_mid->Add( m_extruder, 0, wxALIGN_CENTER, 0 );
 
     // Orca: filament-switch routing glyph; hidden by default so it stays inert (zero layout impact)
-    // on any printer without a Filament Track Switch. Shown from UpdateAms only when installed.
+    // on any printer without a Filament Track Switch. Shown from UpdateAms only when installed. It sits between
+    // the AMS paths and the nozzles, as either path can feed either nozzle.
     m_switcher = new SwitcherImage(m_amswin, wxID_ANY, "fila_switch", wxSize(FromDIP(29), FromDIP(16)), wxDefaultPosition);
     m_switcher->Hide();
-    m_sizer_option_mid->Add(m_switcher, 0, wxALIGN_CENTER | wxLEFT, FromDIP(6));
+    m_sizer_option_mid->Add(m_switcher, 0, wxALIGN_CENTER, 0);
+    m_sizer_option_mid->Add( m_extruder, 0, wxALIGN_CENTER, 0 );
 
 
     /*option right*/
@@ -1147,9 +1148,13 @@ void AMSControl::UpdateAms(const std::string   &series_name,
     if (m_switcher->IsShown() != isShow)
     {
         m_switcher->Show(isShow);
-        m_sizer_body->Layout();
-        m_sizer_body->Fit(this);
-        this->Layout();
+        m_amswin->Layout();
+        m_amswin->Fit();
+        SetMinSize(m_amswin->GetSize());
+        SetSize(m_amswin->GetSize());
+        // The switch makes the control taller, so the boxes around it have to grow too.
+        for (wxWindow* parent = GetParent(); parent && !parent->IsTopLevel(); parent = parent->GetParent())
+            parent->Layout();
         this->Refresh(true);
         this->Update();
     }
@@ -1572,6 +1577,8 @@ void AMSControl::SetExtruder(bool on_off, int nozzle_id, std::string ams_id, std
     }
 }
 
+// Draws the path from the slot. SetExtruder() colours the nozzle: behind a Filament Track Switch the AMS
+// doesn't tell which extruder it feeds.
 void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadType type, AMSPassRoadSTEP step)
 {
     AmsItem* ams = nullptr;
@@ -1699,7 +1706,6 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
         ams->SetAmsStep(ams_id, canid, type, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
         if (ams_id_left == ams_id || ams_id_right == ams_id || in_same_page) {
             m_down_road->UpdatePassRoad(pos, -1, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
-            m_extruder->OnAmsLoading(false, ams->get_nozzle_id());
         }
     }
 
@@ -1707,7 +1713,6 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
         ams->SetAmsStep(ams_id, canid, type, AMSPassRoadSTEP::AMS_ROAD_STEP_1);
         if (ams_id_left == ams_id || ams_id_right == ams_id || in_same_page) {
             m_down_road->UpdatePassRoad(pos, length, AMSPassRoadSTEP::AMS_ROAD_STEP_1);
-            m_extruder->OnAmsLoading(false, ams->get_nozzle_id());
         }
         else
         {
@@ -1719,7 +1724,6 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
         ams->SetAmsStep(ams_id, canid, type, AMSPassRoadSTEP::AMS_ROAD_STEP_2);
         if (ams_id_left == ams_id || ams_id_right == ams_id || in_same_page) {
             m_down_road->UpdatePassRoad(pos, length, AMSPassRoadSTEP::AMS_ROAD_STEP_2);
-            m_extruder->OnAmsLoading(true, ams->get_nozzle_id(), ams->GetTagColr(canid));
         }
         else
         {
@@ -1731,7 +1735,6 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
         if (ams_id_left == ams_id || ams_id_right == ams_id || in_same_page)
         {
             m_down_road->UpdatePassRoad(pos, length, AMSPassRoadSTEP::AMS_ROAD_STEP_3);
-            m_extruder->OnAmsLoading(true, ams->get_nozzle_id(), ams->GetTagColr(canid));
         }
         else
         {

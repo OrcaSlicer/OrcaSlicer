@@ -802,6 +802,11 @@ sCheckFilamentInfo(PresetBundle*      preset_bundle,
             }
         }
 
+        // An AMS behind a Filament Track Switch feeds both extruders, so its slot isn't tied to one.
+        const DevAms* ams = obj->GetFilaSystem()->GetAmsById(std::to_string(ams_id));
+        if (ams && ams->GetBindedExtruderSet().size() > 1)
+            check_info.extruder_id.reset();
+
         result = DevFilaBlacklist::check_filaments_in_blacklist(check_info);
     }
 
