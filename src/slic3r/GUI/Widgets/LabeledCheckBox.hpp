@@ -68,6 +68,7 @@ private:
     Label*     m_text     {nullptr};
 
     int  m_wrap_width {-1};            // control width to wrap for, -1: no wrap
+    int  m_wrap_width_dip {-1};        // ORCA the width given to Wrap() in DIP, Rescale() wraps for it at the new scale
     bool m_auto_wrap  {false};
     bool m_hovered    {false};         // mouse is on the label
 };
