@@ -10608,6 +10608,46 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     CHECK(key_values.count("filament_ironing_flow") == 0);
 }
 
+TEST_CASE("A count-based rack restores its factory mix on startup and manual counts on a preset switch", "[Preset][Bundle][H3C]")
+{
+    AppConfig history;
+    for (int session = 0; session < 2; ++session) {
+        CAPTURE(session);
+        PresetBundle bundle;
+        add_inmemory_preset(bundle.printers, "Other");
+        Preset &rack = add_inmemory_preset(bundle.printers, "Rack");
+        rack.config.set_deserialize_strict({{"default_nozzle_volume_type", "Standard"},
+                                            {"default_extruder_nozzle_stats", "Standard#8|TPU285#1"},
+                                            {"extruder_max_nozzle_count", "9"}});
+        REQUIRE(bundle.printers.select_preset_by_name("Rack", true));
+        bundle.load_remembered_nozzle_volume_types(history);
+        CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{nvtHybrid});
+        CHECK(nozzle_counts(bundle.printers.get_edited_preset())->values == std::vector<std::string>{"Standard#8|TPU285#1"});
+        nozzle_counts(bundle.printers.get_edited_preset())->values = {"Standard#7|TPU285#2"};
+        bundle.remember_nozzle_volume_types(history);
+        REQUIRE(bundle.printers.select_preset_by_name("Other", true));
+        bundle.load_remembered_nozzle_volume_types(history);
+        REQUIRE(bundle.printers.select_preset_by_name("Rack", true));
+        bundle.load_remembered_nozzle_volume_types(history);
+        CHECK(nozzle_counts(bundle.printers.get_edited_preset())->values == std::vector<std::string>{"Standard#7|TPU285#2"});
+    }
+}
+
+TEST_CASE("A printer with mixed default rack counts starts in Hybrid flow mode", "[Preset][Bundle][H3C]")
+{
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 1, true);
+    auto &config = bundle.printers.get_edited_preset().config;
+    config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type", true)->values = {nvtStandard};
+    config.option<ConfigOptionStrings>("default_extruder_nozzle_stats", true)->values = {"Standard#8|TPU285#1"};
+    bundle.reset_default_nozzle_volume_type();
+    CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{nvtHybrid});
+    CHECK(config.option<ConfigOptionStrings>("extruder_nozzle_stats")->values == std::vector<std::string>{"Standard#8|TPU285#1"});
+    config.option<ConfigOptionStrings>("default_extruder_nozzle_stats")->values.clear();
+    bundle.reset_default_nozzle_volume_type();
+    CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{nvtStandard});
+}
+
 // Mixed nozzle sizes: filament_diameter_map is a per-filament project array like filament_colour,
 // so adding and deleting filaments must keep each size with its filament.
 TEST_CASE("Filament nozzle sizes follow their filaments when filaments are added or deleted", "[Preset][Bundle][MultiNozzle]")

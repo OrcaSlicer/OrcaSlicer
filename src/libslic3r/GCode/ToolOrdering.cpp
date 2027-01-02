@@ -6,6 +6,7 @@
 #include "libslic3r/FilamentGroup.hpp"
 #include "Print.hpp"
 #include "ToolOrdering.hpp"
+#include "../AdaptiveLayerMerge.hpp"
 #include "Layer.hpp"
 #include "ClipperUtils.hpp"
 #include "ParameterUtils.hpp"
@@ -453,6 +454,64 @@ bool ToolOrdering::insert_wipe_tower_extruder()
     return changed;
 }
 
+// Keep each column supported through its last use, including gaps between model colors.
+// Schedule the owning nozzle while the surrounding print is at that height.
+static bool schedule_column_foundations(const Print &print, std::vector<LayerTools> &layers)
+{
+    const auto &config = print.config();
+    if (!print.has_wipe_tower() || !has_extruder_layer_heights(config) ||
+        config.single_extruder_multi_material.value || print.topology()->tools.size() < 2)
+        return false;
+    // Only the Type 2 generator builds separate columns at each tool's layer height.
+    if (print.wipe_tower_type() != WipeTowerType::Type2)
+        return false;
+
+    std::map<unsigned, size_t> last_use;
+    for (size_t i = 0; i < layers.size(); ++i)
+        for (unsigned tool : layers[i].extruders)
+            last_use[tool] = i;
+    const double fallback = print.default_object_config().layer_height.value;
+    double min_height = std::numeric_limits<double>::max(), max_height = 0.;
+    for (const auto &[tool, last] : last_use) {
+        const double height = extruder_layer_height_for_filament(config, tool + 1, fallback);
+        min_height = std::min(min_height, height);
+        max_height = std::max(max_height, height);
+    }
+    if (max_height - min_height <= 1e-3)
+        return false;
+
+    bool changed = false;
+    for (const auto &[tool, last] : last_use) {
+        const double height = extruder_layer_height_for_filament(config, tool + 1, fallback);
+        // A thick tower band can span several object layers. Prefer any existing
+        // visit in the band before adding a tower-only visit on its last layer.
+        for (size_t i = 0; i <= last;) {
+            if (!layers[i].has_wipe_tower || layers[i].extruders.empty()) {
+                ++i;
+                continue;
+            }
+            const double first_z = layers.front().wipe_tower_print_z;
+            const double z = layers[i].wipe_tower_print_z;
+            const double band_top = first_z + std::ceil((z - first_z - EPSILON) / height) * height;
+            size_t destination = i;
+            bool visited = false;
+            do {
+                if (layers[i].has_wipe_tower && !layers[i].extruders.empty()) {
+                    destination = i;
+                    visited |= layers[i].has_extruder(tool);
+                }
+                ++i;
+            } while (i <= last && layers[i].print_z <= band_top + EPSILON);
+            if (!visited) {
+                layers[destination].extruders.push_back(tool);
+                layers[destination].foundation_tools.push_back(tool);
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 void ToolOrdering::sort_and_build_data(const Print& print, unsigned int first_extruder, bool prime_multi_material)
 {
     // if first extruder is -1, we can decide the first layer tool order before doing reorder function
@@ -488,6 +547,8 @@ void ToolOrdering::sort_and_build_data(const Print& print, unsigned int first_ex
         this->fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height);
     }
 
+    if (schedule_column_foundations(print, m_layer_tools))
+        this->fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height);
     this->collect_extruder_statistics(prime_multi_material);
 }
 
@@ -512,6 +573,8 @@ void ToolOrdering::sort_and_build_data(const PrintObject& object , unsigned int 
         this->fill_wipe_tower_partitions(object.print()->config(), object.layers().front()->print_z - object.layers().front()->height, max_layer_height);
     }
 
+    if (schedule_column_foundations(*object.print(), m_layer_tools))
+        this->fill_wipe_tower_partitions(object.print()->config(), object.layers().front()->print_z - object.layers().front()->height, max_layer_height);
     this->collect_extruder_statistics(prime_multi_material);
 }
 
@@ -1242,6 +1305,22 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
                 if (first_wt_idx < 0) first_wt_idx = i;
                 last_wt_idx = i;
             }
+        // On the fine grid some layers print no model or support. For independent
+        // columns the shell tool alone can carry these layers. Seeding the previous
+        // model tool as well makes cyclic order purge it again on every empty step.
+        const int shell = config.wipe_tower_filament.value;
+        bool independent_shell = false;
+        if (shell > 0 && size_t(shell) <= config.filament_diameter.size() && config.enable_prime_tower &&
+            !config.single_extruder_multi_material && !belt_no_raft_gap && has_extruder_layer_heights(config) &&
+            m_print && m_print->wipe_tower_type() == WipeTowerType::Type2) {
+            const double fallback = m_print->default_object_config().layer_height.value;
+            const double shell_height = extruder_layer_height_for_filament(config, unsigned(shell), fallback);
+            independent_shell = std::any_of(m_layer_tools.begin(), m_layer_tools.end(), [&](const LayerTools &layer) {
+                return std::any_of(layer.extruders.begin(), layer.extruders.end(), [&](unsigned id) {
+                    return std::abs(extruder_layer_height_for_filament(config, id + 1, fallback) - shell_height) > 1e-3;
+                });
+            });
+        }
         for (int i = first_wt_idx + 1; i < last_wt_idx; ++i) {
             LayerTools &lt = m_layer_tools[i];
             lt.has_wipe_tower = true;
@@ -1249,6 +1328,10 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
             // An empty extruders vector here would silently skip wipe tower output, leaving the tower
             // physically floating. Seed from the nearest non-empty neighbor so the loop actually runs.
             if (lt.extruders.empty()) {
+                if (independent_shell && lt.wipe_tower_partitions > 0) {
+                    lt.extruders.push_back(unsigned(shell - 1));
+                    continue;
+                }
                 unsigned int seed_extruder = 0;
                 bool         found_seed    = false;
                 for (int j = i - 1; j >= 0; --j)
@@ -1320,10 +1403,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // Calculate the wipe_tower_layer_height values. Precise Z height ends each object at its exact
     // top, so another object's layers can sit above these by less than the printer's minimum layer
     // height. A tower layer that thin cannot be printed, and a purge sized for it runs up to hundreds
-    // of mm long, so it joins the tower layer below. The floor matches the towers' own WT_EPSILON
-    // merge, which would otherwise size the joined tool changes with the sliver's height. The EPSILON
-    // margin keeps layers sliced at exactly the minimum height, whose sums round below it, apart.
-    const double min_tower_layer_height = std::max(calc_min_layer_height(config), 1e-3);
+    // of mm long, so it joins the tower layer below. EPSILON keeps layers sliced at exactly the
+    // printer's minimum height apart when their sums round down.
+    const double min_tower_layer_height = calc_min_layer_height(config);
     // A compacted tower folds a skipped layer into the next one (fold_skipped_wipe_tower_layers()), so a sliver above it need not join it.
     const bool   tower_compacted         = wipe_tower_sparse_layers_skipped(config);
     coordf_t     printed_tower_z_last    = -1.; // the last tower layer after the first that changes tools
@@ -1344,10 +1426,11 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         if (! lt.has_wipe_tower)
             continue;
         // Only a layer that prints joins, so the tower layer is always finished by a printing layer.
-        // The towers merge layers within 1e-3 mm of each other, so a layer that close has to join.
-        const bool folds = tower_compacted && printed_tower_z_last >= 0. && lt.print_z - wipe_tower_print_z_last > 1e-3 + EPSILON &&
-                           lt.print_z - printed_tower_z_last + EPSILON >= min_tower_layer_height;
-        if (tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height && ! folds) {
+        // Folding can recover thickness, but cannot separate Zs that the planners treat as one.
+        const bool same_layer = !WipeTower::starts_new_layer(float(wipe_tower_print_z_last), float(lt.print_z));
+        const bool too_thin = lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height;
+        const bool folds = tower_compacted && printed_tower_z_last >= 0. && lt.print_z - printed_tower_z_last + EPSILON >= min_tower_layer_height;
+        if (tower_layer_end != nullptr && !lt.extruders.empty() && (same_layer || (too_thin && !folds))) {
             lt.wipe_tower_print_z      = tower_layer_end->wipe_tower_print_z;
             lt.wipe_tower_layer_height = tower_layer_end->wipe_tower_layer_height;
             // The finish rides on the last tool change of the joined layers, as it does on its own
@@ -1988,6 +2071,13 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
 
     // Fully-manual mode: build the nozzle-granular result from the config nozzle map.
     if (mode == FilamentMapMode::fmmNozzleManual) {
+        for (unsigned int filament : used_filaments) {
+            const auto blocked = unprintable_volumes.find(int(filament));
+            if (filament >= print_config.filament_volume_map.values.size() ||
+                (blocked != unprintable_volumes.end() &&
+                 blocked->second.count(NozzleVolumeType(print_config.filament_volume_map.values[filament])) != 0))
+                return LayeredNozzleGroupResult();
+        }
         auto manual_filament_map = print_config.filament_map.values;
         std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
         float diameter = print_config.nozzle_diameter.values.empty() ? 0.4f : (float)print_config.nozzle_diameter.values.front();

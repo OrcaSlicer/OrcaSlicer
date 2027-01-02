@@ -13,6 +13,9 @@
     "default_filament_profile": [
         "Bambu PLA Basic @BBL H3C 0.2 nozzle"
     ],
+    "default_extruder_nozzle_stats": [
+        "Standard#9"
+    ],
     "default_nozzle_volume_type": [
         "Standard"
     ],

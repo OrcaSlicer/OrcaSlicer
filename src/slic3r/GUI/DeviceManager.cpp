@@ -4270,6 +4270,8 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     if (!key_field_only) {
                         try {
                             if (jj.contains("vir_slot") && jj["vir_slot"].is_array()) {
+                                if (printer_type == "N10" && vt_slot.size() < 2)
+                                    vt_slot.emplace_back(std::to_string(VIRTUAL_TRAY_DEPUTY_ID));
 
                                 for (auto it = jj["vir_slot"].begin(); it != jj["vir_slot"].end(); it++) {
                                     auto vslot = parse_vt_tray(it.value().get<json>());
@@ -5479,16 +5481,10 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
 
 bool MachineObject::contains_tray(const std::string &ams_id, const std::string &tray_id) const
 {
-    if (!is_vt_slot_id(ams_id)) {
-
-        return m_fila_system->GetAmsTray(ams_id, tray_id) != nullptr;
-    } else {
-        for (const auto& tray : vt_slot) {
-            if (tray.id == ams_id) { return true; }
-        }
-    }
-
-    return false;
+    for (const auto &tray : vt_slot)
+        if (tray.id == ams_id)
+            return true;
+    return m_fila_system->GetAmsTray(ams_id, tray_id) != nullptr;
 }
 
 DevAmsTray MachineObject::get_tray(const std::string &ams_id, const std::string &tray_id) const
@@ -5498,15 +5494,11 @@ DevAmsTray MachineObject::get_tray(const std::string &ams_id, const std::string 
         return DevAmsTray(tray_id);
     }
 
-    if (!is_vt_slot_id(ams_id)) {
-        auto tray = m_fila_system->GetAmsTray(ams_id, tray_id);
-        if (tray) { return *tray;};
-    }
-    else {
-        for (const auto &tray : vt_slot) {
-            if (tray.id == ams_id) { return tray; }
-        }
-    }
+    for (const auto &tray : vt_slot)
+        if (tray.id == ams_id)
+            return tray;
+    if (const auto *tray = m_fila_system->GetAmsTray(ams_id, tray_id))
+        return *tray;
 
     assert(0);/*use contains_tray() check first*/
     return DevAmsTray(tray_id);

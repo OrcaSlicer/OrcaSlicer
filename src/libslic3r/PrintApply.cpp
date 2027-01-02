@@ -1,3 +1,4 @@
+#include "AdaptiveLayerMerge.hpp"
 #include "ClipperUtils.hpp"
 #include "IMEXHelpers.hpp"
 #include "Geometry.hpp"
@@ -37,6 +38,8 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <mutex>
+#include <cmath>
+#include <numeric>
 #include "FilamentGroupUtils.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "ObjectID.hpp"
@@ -245,6 +248,12 @@ static bool layer_height_ranges_equal(const t_layer_config_ranges &lr1, const t_
     auto it2 = lr2.begin();
     for (const auto &kvp1 : lr1) {
         const auto &kvp2 = *it2 ++;
+        for (const char *key : {"range_extruder_layer_height", "range_height_all_extruders"}) {
+            const ConfigOption *lhs = kvp1.second.option(key);
+            const ConfigOption *rhs = kvp2.second.option(key);
+            if ((lhs == nullptr) != (rhs == nullptr) || (lhs && *lhs != *rhs))
+                return false;
+        }
         if (!kvp2.second.has("layer_height") || !kvp1.second.has("layer_height"))
             return false;
         if (std::abs(kvp1.first.first  - kvp2.first.first ) > EPSILON ||
@@ -1362,6 +1371,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     check_model_ids_validity(model);
 #endif /* _DEBUG */
 
+    const auto previous_layer_filaments = layer_height_filaments();
+    const bool previous_layer_heights = m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config, previous_layer_filaments);
     //BBS: add more logs
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter")%__LINE__;
     // Normalize the config.
@@ -2339,6 +2350,36 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
     }
 
+    // A part can change filament without changing its object's config. Resolve Auto from
+    // the authored choices, not the last slice's tools, before counting used filaments.
+    auto update_support_tools = [&](bool resolve_auto) {
+        for (PrintObject *object : m_objects) {
+            if (!object->has_support_material())
+                continue;
+            PrintObjectConfig support_config = PrintObject::object_config_from_model_object(
+                m_default_object_config, *object->model_object(), num_extruders, print_variant_index);
+            if (resolve_auto) {
+                const auto filaments = object->object_extruders();
+                if (!filaments.empty()) {
+                    if (support_config.support_filament.value == 0)
+                        support_config.support_filament.value = int(filaments.front() + 1);
+                    if (support_config.support_interface_filament.value == 0)
+                        support_config.support_interface_filament = support_config.support_filament;
+                }
+            }
+            t_config_option_keys support_diff;
+            for (const char *key : {"support_filament", "support_interface_filament"})
+                if (*object->config().option(key) != *support_config.option(key))
+                    support_diff.emplace_back(key);
+            if (!support_diff.empty()) {
+                update_apply_status(object->invalidate_state_by_config_options(object->config(), support_config, support_diff));
+                object->config_apply_only(support_config, support_diff, true);
+            }
+        }
+    };
+    if (previous_layer_heights)
+        update_support_tools(true);
+
     //BBS: check the config again
     int new_used_filaments = this->extruders(true).size();
     t_config_option_keys new_changed_keys = unnormalized_config.normalize_fdm_2(num_object_instances(), new_used_filaments);
@@ -2401,6 +2442,41 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Update SlicingParameters for each object where the SlicingParameters is not valid.
     // If it is not valid, then it is ensured that PrintObject.m_slicing_params is not in use
     // (posSlicing and posSupportMaterial was invalidated).
+    const auto grid_filaments = layer_height_filaments();
+    bool current_layer_heights = has_extruder_layer_heights(m_config, grid_filaments);
+    long long range_step = 0;
+    if (std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+            return !object->model_object()->layer_config_ranges.empty();
+        })) {
+        auto include_height = [&](double height) {
+            if (std::isfinite(height) && height > 0. && height < 1000.)
+                range_step = std::gcd(range_step, std::llround(height * 1000.));
+        };
+        for (const PrintObject *object : m_objects) {
+            include_height(extruder_layer_height_grid(m_config, object->config().layer_height.value, grid_filaments));
+            for (const PrintRegion &region : object->all_regions()) {
+                const auto &config = region.config();
+                std::vector<unsigned int> used;
+                region.collect_object_printing_extruders(*this, used);
+                for (unsigned int filament : used) {
+                    if (has_range_extruder_layer_height(m_config, config, filament + 1))
+                        current_layer_heights = true;
+                    include_height(region_layer_height_for_filament(m_config, config, filament + 1, object->config().layer_height.value));
+                }
+            }
+        }
+    }
+    // On a mode change, resolve Auto or restore it. Both choices use only filaments
+    // already on the plate, so the set used to calculate the grid stays the same.
+    if (previous_layer_heights != current_layer_heights)
+        update_support_tools(current_layer_heights);
+    const double shared_grid = current_layer_heights ? double(range_step) / 1000. : 0.;
+    if (shared_grid != m_range_layer_height_grid ||
+        (previous_layer_filaments != grid_filaments && (previous_layer_heights || current_layer_heights))) {
+        m_range_layer_height_grid = shared_grid;
+        for (PrintObject *object : m_objects)
+            update_apply_status(object->invalidate_step(posSlice));
+    }
     for (PrintObject *object : m_objects)
     {
         object->update_slicing_parameters();
@@ -2437,6 +2513,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 	if (apply_status != APPLY_STATUS_UNCHANGED)
 		m_modified_count++;
 	BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: finished,  this %2%, m_modified_count %3%, apply_status %4%, m_support_used %5%")%__LINE__ %this %m_modified_count %apply_status %m_support_used;
+
 	return static_cast<ApplyStatus>(apply_status);
 }
 

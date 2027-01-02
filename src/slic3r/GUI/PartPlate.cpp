@@ -4080,7 +4080,7 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     for (int id : plate_extruders)
         if (id > 0)
             filament_ids.push_back(static_cast<unsigned int>(id - 1));
-    return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height);
+    return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height, global_layer_height);
 }
 
 Polygons PartPlate::wipe_tower_obstacles(const DynamicPrintConfig &config) const

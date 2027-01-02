@@ -637,6 +637,8 @@ void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
                         if (p.tray) {
                             p.colour = tray->get_color();
                             p.name   = wxString::FromUTF8(type);
+                            if (!p.ext && fila->IsDetectRemainEnabled() && tray->is_remain_known())
+                                p.remain = tray->remain;
                         }
                         p.readonly = !obj->is_fdm_type() || (!p.ext && DevFilaSystem::IsBBL_Filament(tray->tag_uid));
                     }
@@ -675,17 +677,18 @@ void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
     for (const PosInfo& p : pos) {
         sig << p.nozzle << p.mounted << p.bound << p.ext << p.tray << p.feed << p.readonly << ',' << p.dryer << ','
             << (p.colour.IsOk() ? p.colour.GetAsString(wxC2S_HTML_SYNTAX).ToStdString() : std::string("-")) << ','
-            << p.name.ToStdString() << ',' << p.diameter.ToStdString() << ',' << p.flow.ToStdString() << ';';
+            << p.name.ToStdString() << ',' << p.diameter.ToStdString() << ',' << p.flow.ToStdString() << ',' << p.remain << ';';
     }
     for (const DryerInfo& d : dryers) { sig << 'D' << d.key << ',' << d.humidity << ',' << d.drying << ';'; }
 
-    m_pos          = std::move(pos);
-    // drop a pick whose position no longer has a bound slot
-    if (m_selected >= 0 && (m_selected >= (int) m_pos.size() || !m_pos[m_selected].bound || m_pos[m_selected].ams_id.empty())) {
+    // Never carry a selection across a change of the bound AMS or tray.
+    if (m_selected >= 0 && (m_selected >= (int) pos.size() || !pos[m_selected].bound ||
+                            pos[m_selected].ams_id != m_pos[m_selected].ams_id || pos[m_selected].slot_id != m_pos[m_selected].slot_id)) {
         m_selected = -1;
         m_signature.clear();
         if (m_on_selection) m_on_selection();
     }
+    m_pos          = std::move(pos);
     m_dryers       = std::move(dryers);
     m_env_humidity = env_humidity;
     m_env_temp     = env_temp;
@@ -918,7 +921,13 @@ void wgtDeviceRackFilament::Render(wxDC& dc)
         dc.DrawRoundedRectangle(pill, pill.height / 2.0);
         dc.SetTextForeground(text_clr);
         dc.DrawText(num, pill.x + (pill.width - ns.x) / 2, pill.y + (pill.height - ns.y) / 2);
-        if (p.ext) {
+        if (p.remain >= 0) {
+            const wxString percent = wxString::Format("%d%%", p.remain);
+            const wxSize size = dc.GetTextExtent(percent);
+            const int x = rc.GetRight() - FromDIP(5) - size.x;
+            if (x > pill.GetRight())
+                dc.DrawText(percent, x, pill.y + (pill.height - size.y) / 2);
+        } else if (p.ext) {
             wxFont ext_font = Label::Body_10;
             ext_font.SetStyle(wxFONTSTYLE_ITALIC);
             dc.SetFont(ext_font);

@@ -39,6 +39,9 @@
 	"extruder_max_nozzle_count": [
 		"9"
 	],
+	"default_extruder_nozzle_stats": [
+		"Standard#8|TPU285#1"
+	],
 	"default_nozzle_volume_type": [
 		"Standard",
 		"Standard",

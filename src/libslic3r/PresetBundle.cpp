@@ -5766,7 +5766,11 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
 void PresetBundle::reset_default_nozzle_volume_type()
 {
     Preset& current_printer = this->printers.get_edited_preset();
-    this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = get_default_nozzle_volume_types_per_extruder(current_printer.config);
+    auto &types = project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types = get_default_nozzle_volume_types_per_extruder(current_printer.config);
+    const auto *defaults = current_printer.config.option<ConfigOptionStrings>("default_extruder_nozzle_stats");
+    if (defaults && !defaults->values.empty())
+        current_printer.config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = defaults->values;
 }
 
 std::vector<int> PresetBundle::remembered_nozzle_volume_types(AppConfig &config, const Preset &printer) const
@@ -5820,8 +5824,14 @@ void PresetBundle::load_remembered_nozzle_volume_types(AppConfig &config)
         if (const auto counts = m_session_nozzle_counts.find({base->name, types}); counts != m_session_nozzle_counts.end())
             m_session_nozzle_counts.emplace(std::make_pair(printer.name, types), counts->second);
 
-    project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = std::move(types);
-    printers.get_edited_preset().config.erase("extruder_nozzle_stats");
+    project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = types;
+    auto &edited = printers.get_edited_preset().config;
+    edited.erase("extruder_nozzle_stats");
+    // Headless loads do not run the sidebar's nozzle-count initialization.
+    const auto *defaults = edited.option<ConfigOptionStrings>("default_extruder_nozzle_stats");
+    if (defaults && !defaults->values.empty() && !restore_nozzle_counts() &&
+        types == get_default_nozzle_volume_types_per_extruder(edited))
+        edited.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = defaults->values;
     // Keep background preset sync from copying the saved preset while it changes.
     std::scoped_lock lock(printers.m_mutex);
     // Counts left in the saved preset would show it as modified once the edited preset gets others.
@@ -9136,6 +9146,15 @@ void PresetBundle::on_extruders_count_changed(int extruders_count)
     update_multi_material_filament_presets();
     reset_default_nozzle_volume_type();
     extruder_ams_counts.resize(extruders_count);
+}
+
+int PresetBundle::layer_height_tool_count() const
+{
+    const auto &printer = printers.get_edited_preset().config;
+    const auto *rack = printer.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    if (rack && rack->value && get_printer_extruder_count() == 1)
+        return int(get_default_nozzle_volume_slots(printer, 0).size());
+    return get_printer_extruder_count();
 }
 
 bool PresetBundle::supports_multi_nozzle_diameter_mode() const

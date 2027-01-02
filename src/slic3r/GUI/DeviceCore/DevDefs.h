@@ -97,6 +97,9 @@ enum DevFilamentStep
 // Tray index offsets for different AMS types
 #define AMS_LITE_MIXED_TRAY_INDEX_OFFSET 24 // Offset for AMS_LITE_MIXED tray index (24)
 
+inline constexpr int AMS_3H_FIRST_TRAY = 28;
+inline constexpr int AMS_3H_SLOT_COUNT = 9;
+
 #define INVALID_AMS_TEMPERATURE std::numeric_limits<float>::min()
 
 /* Extruder*/
