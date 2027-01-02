@@ -11,6 +11,7 @@
 #include <map>
 #include <cmath>
 #include "libslic3r/Geometry.hpp"
+#include "libslic3r/Arrange.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include <array>
 #include "libslic3r/Config.hpp"
@@ -737,6 +738,8 @@ public:
         //BBS: add more arrangeSettings
         bool is_seq_print        = false;
         bool  align_to_y_axis    = false;
+        // Orca: where the arranged objects go once packed, so the bed can wear evenly.
+        arrangement::ArrangePlacement placement = arrangement::ArrangePlacement::Packed;
 
         // The Arrange options panel's rule between two of its options: Align to Y axis is off while auto
         // rotation is on. Returns whether that turned it off.
@@ -1007,6 +1010,8 @@ public:
 
     void load_arrange_settings();
     ArrangeSettings& get_arrange_settings();
+    // The placement is one setting for every mode, so each mode's copy gets the new value.
+    void set_arrange_placement(arrangement::ArrangePlacement placement);
     // Saves the current print mode's spacing, rotation and material rule to the app config under the
     // keys the Arrange options panel writes, for settings changed outside the panel.
     void store_arrange_settings();

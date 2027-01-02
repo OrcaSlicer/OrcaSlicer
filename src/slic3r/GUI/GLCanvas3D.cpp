@@ -69,6 +69,7 @@
 #include <string_view>
 #include "slic3r/GUI/Selection.hpp"
 #include "GLCanvas3D.hpp"
+#include "libslic3r/Arrange.hpp"
 #include "SequentialPrintClearance.hpp"
 #ifdef SLIC3R_CAD
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"   // Design tab: interactive 2D sketch tool
@@ -2104,6 +2105,23 @@ const double GLCanvas3D::DefaultCameraZoomToPlateMarginFactor = 1.25;
 // Main-thread only: _render_frame never runs off it, so no atomic is needed.
 int GLCanvas3D::s_frames_in_progress = 0;
 
+// The values the "placement" key of the arrange settings is stored with.
+static const char *arrange_placement_key(arrangement::ArrangePlacement placement)
+{
+    switch (placement) {
+    case arrangement::ArrangePlacement::RandomGroup: return "random_group";
+    case arrangement::ArrangePlacement::RandomEach: return "random_each";
+    default: return "packed";
+    }
+}
+
+static arrangement::ArrangePlacement arrange_placement_from_key(const std::string &key)
+{
+    return key == "random_group" ? arrangement::ArrangePlacement::RandomGroup :
+           key == "random_each"  ? arrangement::ArrangePlacement::RandomEach :
+                                   arrangement::ArrangePlacement::Packed;
+}
+
 void GLCanvas3D::load_arrange_settings()
 {
     // Each key must match what _render_arrange_menu writes, which appends a per-mode
@@ -2131,11 +2149,12 @@ void GLCanvas3D::load_arrange_settings()
     load_bool("enable_rotation_fff_seq_print", m_arrange_settings_fff_seq_print.enable_rotation);
     load_bool("enable_rotation_sla",           m_arrange_settings_sla.enable_rotation);
 
-    // These two keys carry no postfix, so the one stored value covers both FFF modes.
+    // These keys carry no postfix, so the one stored value covers every mode that reads it.
     load_bool("allow_multi_materials_on_same_plate", m_arrange_settings_fff.allow_multi_materials_on_same_plate);
     load_bool("allow_multi_materials_on_same_plate", m_arrange_settings_fff_seq_print.allow_multi_materials_on_same_plate);
     load_bool("avoid_extrusion_cali_region",         m_arrange_settings_fff.avoid_extrusion_cali_region);
     load_bool("avoid_extrusion_cali_region",         m_arrange_settings_fff_seq_print.avoid_extrusion_cali_region);
+    set_arrange_placement(arrange_placement_from_key(wxGetApp().app_config->get("arrange", "placement")));
 
     //BBS: add specific arrange settings
     m_arrange_settings_fff_seq_print.is_seq_print = true;
@@ -2160,10 +2179,16 @@ GLCanvas3D::ArrangeSettings& GLCanvas3D::get_arrange_settings()
     return *ptr;
 }
 
+void GLCanvas3D::set_arrange_placement(arrangement::ArrangePlacement placement)
+{
+    for (ArrangeSettings *settings : {&m_arrange_settings_fff, &m_arrange_settings_fff_seq_print, &m_arrange_settings_sla})
+        settings->placement = placement;
+}
+
 void GLCanvas3D::store_arrange_settings()
 {
-    // The panel's keys: spacing and rotation carry the print mode's postfix, the material rule is
-    // one key for every mode. Align to Y axis is not stored.
+    // The panel's keys: spacing and rotation carry the print mode's postfix, the material rule and
+    // random placement are one key for every mode. Align to Y axis is not stored.
     const PrinterTechnology ptech   = current_printer_technology();
     const std::string       postfix = ptech == ptSLA ? "_sla" :
                                       wxGetApp().global_print_sequence() == PrintSequence::ByObject ? "_fff_seq_print" : "_fff";
@@ -2173,6 +2198,7 @@ void GLCanvas3D::store_arrange_settings()
     appcfg->set("arrange", "enable_rotation" + postfix, settings.enable_rotation);
     if (ptech == ptFFF)
         appcfg->set("arrange", "allow_multi_materials_on_same_plate", settings.allow_multi_materials_on_same_plate);
+    appcfg->set("arrange", "placement", arrange_placement_key(settings.placement));
 }
 
 int GLCanvas3D::GetHoverId()
@@ -7649,6 +7675,7 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
     std::string dist_key = "min_object_distance", rot_key = "enable_rotation";
     std::string multi_material_key = "allow_multi_materials_on_same_plate";
     std::string avoid_extrusion_key = "avoid_extrusion_cali_region";
+    std::string placement_key = "placement";
     std::string postfix;
     //BBS:
     bool seq_print = false;
@@ -7707,6 +7734,47 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
         if (settings_out.enable_rotation == true) { imgui->disabled_end(); }
     }
 
+    // Random spots would break the print order of a sequential or belt print, so arrange packs those
+    // as usual whatever is chosen here.
+    {
+        using arrangement::ArrangePlacement;
+        const auto *belt_opt = current_config.option<ConfigOptionBool>("belt_printer");
+        const bool  ordered  = seq_print || (belt_opt && belt_opt->value);
+        const wxString unavailable = _L("Not available when printing by object or on a belt printer.");
+        struct Choice
+        {
+            ArrangePlacement placement;
+            wxString         label;
+            wxString         tooltip;
+        };
+        const Choice choices[] = {
+            {ArrangePlacement::Packed, _L("Packed"), _L("Pack the objects together at the usual spot on the plate.")},
+            {ArrangePlacement::RandomGroup, _L("Packed, random position"),
+             _L("Pack the objects together, then move them as one group to a random spot on the plate, so the build plate "
+                "wears evenly while the travel between the objects stays short.")},
+            {ArrangePlacement::RandomEach, _L("Each object at random"),
+             _L("Place each object at its own random spot on the plate, so the build plate wears evenly over the whole "
+                "plate.")},
+        };
+
+        ImGui::Separator();
+        imgui->text(_L("Placement"));
+        for (const Choice &choice : choices) {
+            const bool disabled = ordered && choice.placement != ArrangePlacement::Packed;
+            if (disabled)
+                imgui->disabled_begin(true);
+            if (imgui->bbl_radio_button(into_u8(choice.label).c_str(), settings_out.placement == choice.placement) &&
+                settings_out.placement != choice.placement) {
+                set_arrange_placement(choice.placement);
+                appcfg->set("arrange", placement_key, arrange_placement_key(choice.placement));
+            }
+            if (disabled)
+                imgui->disabled_end();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                imgui->tooltip(disabled ? unavailable : choice.tooltip, imgui->scaled(20.f));
+        }
+    }
+
     ImGui::Separator();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(15.0f, 10.0f));
     if (imgui->button(_L("Arrange"))) {
@@ -7731,6 +7799,8 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
         appcfg->erase("arrange", rot_key);
         appcfg->erase("arrange", multi_material_key);
         appcfg->erase("arrange", avoid_extrusion_key);
+        set_arrange_placement(arrangement::ArrangePlacement::Packed);
+        appcfg->erase("arrange", placement_key);
     }
     ImGui::PopStyleVar(1);
     imgui->end();

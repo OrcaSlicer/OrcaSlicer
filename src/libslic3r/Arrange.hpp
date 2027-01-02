@@ -125,6 +125,13 @@ struct ArrangePolygon {
 
 using ArrangePolygons = std::vector<ArrangePolygon>;
 
+// Where arranged items end up on their bed once packed.
+enum class ArrangePlacement {
+    Packed,      // where the packer puts them, around the bed's centre or the printer's best position
+    RandomGroup, // packed as usual, then moved together to a random spot on the bed
+    RandomEach,  // each moved on its own to a random spot on the bed
+};
+
 struct ArrangeParams {
 
     /// The minimum distance which is allowed for any
@@ -172,6 +179,13 @@ struct ArrangeParams {
     bool  belt_reversed   = false;
     float belt_tilt_slope = 1.f; // cot(belt tilt angle), 0 when the belt is not tilted
 
+    // Orca: once packed, where the arranged items go on their bed, so the plate can wear evenly
+    // instead of always in the middle. A bed where the random spots cannot be found keeps the packed
+    // layout. Ignored for sequential and belt prints, whose print order and gantry clearance depend on
+    // where the items lie.
+    ArrangePlacement placement   = ArrangePlacement::Packed;
+    unsigned         random_seed = 0; // seed for the random placements; 0 draws one at random
+
     ArrangePolygons excluded_regions;   // regions cant't be used
     ArrangePolygons nonprefered_regions; // regions can be used but not prefered
 
@@ -199,6 +213,7 @@ struct ArrangeParams {
         ret += "\"allow_multi_materials_on_same_plate\":" + std::to_string(allow_multi_materials_on_same_plate) + ",";
         ret += "\"avoid_extrusion_cali_region\":" + std::to_string(avoid_extrusion_cali_region) + ",";
         ret += "\"is_seq_print\":" + std::to_string(is_seq_print) + ",";
+        ret += "\"placement\":" + std::to_string(int(placement)) + ",";
         ret += "\"bed_shrink_x\":" + std::to_string(bed_shrink_x) + ",";
         ret += "\"bed_shrink_y\":" + std::to_string(bed_shrink_y) + ",";
         ret += "\"brim_skirt_distance\":" + std::to_string(brim_skirt_distance) + ",";
