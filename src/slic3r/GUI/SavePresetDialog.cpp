@@ -148,11 +148,17 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     const Preset *parent_preset = has_parent ? m_presets->get_selected_preset_parent() : nullptr;
     if (parent_preset != nullptr) {
         m_kept_keys = m_presets->get_edited_preset().kept_keys;
-        m_keep_btn  = new Button(parent, wxEmptyString);
-        m_keep_btn->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
-        m_keep_btn->SetToolTip(_L("Choose inherited settings that keep their current value when an update changes the parent preset."));
-        sizer->Add(m_keep_btn, 0, wxTOP | wxLEFT, BORDER_W);
-        update_keep_btn();
+        m_keep_label = new Label(parent, wxEmptyString);
+        m_keep_btn   = new ScalableButton(parent, wxID_ANY, "edit");
+        const wxString tooltip = _L("Choose inherited settings that keep their current value when an update changes the parent preset.");
+        m_keep_label->SetToolTip(tooltip);
+        m_keep_btn->SetToolTip(tooltip);
+
+        auto keep_sizer = new wxBoxSizer(wxHORIZONTAL);
+        keep_sizer->Add(m_keep_label, 0, wxALIGN_CENTER_VERTICAL);
+        keep_sizer->Add(m_keep_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(5));
+        sizer->Add(keep_sizer, 0, wxTOP | wxLEFT, BORDER_W);
+        update_keep_label();
     }
 
     wxBoxSizer *detach_sizer = nullptr;
@@ -181,7 +187,7 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         detach_checkbox->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& event) {
             m_detach = event.IsChecked();
             if (m_keep_btn)
-                m_keep_btn->Enable(!m_detach);
+                m_keep_btn->Show(!m_detach);
             event.Skip();
         });
     }
@@ -194,7 +200,7 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
             m_kept_keys = dlg.kept_keys();
             if (detach_sizer)
                 sizer->Show(detach_sizer, m_parent->m_mode == comDevelop || dlg.all_kept());
-            update_keep_btn();
+            update_keep_label();
         });
 
     m_radio_group->Bind(wxEVT_COMMAND_RADIOBOX_SELECTED, [this](wxCommandEvent &e) {
@@ -345,10 +351,10 @@ void SavePresetDialog::Item::update()
     m_parent->layout();
 }
 
-void SavePresetDialog::Item::update_keep_btn()
+void SavePresetDialog::Item::update_keep_label()
 {
-    // TRN Button that opens the list of inherited settings to keep. %1% is how many are kept now.
-    m_keep_btn->SetLabel(format_wxstr(_L("Keep inherited values (%1%)..."), m_kept_keys.size()));
+    // TRN %1% is how many inherited settings keep their value when the parent preset changes.
+    m_keep_label->SetLabel(format_wxstr(_L("Kept inherited values (%1%)"), m_kept_keys.size()));
     m_parent->layout();
 }
 
@@ -536,6 +542,8 @@ void SavePresetDialog::on_dpi_changed(const wxRect &suggested_rect)
     const int &em = em_unit();
 
     //for (Item *item : m_items) item->update_valid_bmp();
+    for (Item *item : m_items)
+        if (item->m_keep_btn) item->m_keep_btn->msw_rescale();
 
     // const wxSize& size = wxSize(45 * em, 35 * em);
     //SetMinSize(/*size*/ wxSize(100, 50));

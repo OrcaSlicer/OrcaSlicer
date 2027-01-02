@@ -16,7 +16,9 @@
 #include <wx/event.h>
 #include <wx/string.h>
 
+class Label;
 class RadioGroup;
+class ScalableButton;
 class TextInput;
 class wxBoxSizer;
 class wxCommandEvent;
@@ -101,12 +103,13 @@ private:
         RadioGroup*         m_radio_group; // ORCA
         bool                m_detach{false};
         std::set<std::string> m_kept_keys;
-        Button*             m_keep_btn      {nullptr}; // null for a preset without a parent
+        Label*              m_keep_label    {nullptr}; // null for a preset without a parent, like the button
+        ScalableButton*     m_keep_btn      {nullptr};
 
         Button*             m_ok_btn        {nullptr};
 
         void update();
-        void update_keep_btn();
+        void update_keep_label();
     };
 
     std::vector<Item*>   m_items;
