@@ -107,5 +107,8 @@
 	],
 	"filament_idle_travel_cooling_enabled": [
 		"1"
+	],
+	"min_temperature_when_ec": [
+		"80"
 	]
 }

@@ -211,12 +211,34 @@ TEST_CASE("An H3C PLA and TPU export loads each rack hotend once", "[H3C][TPU285
     GCodeProcessorResult result;
     const std::string gcode = Test::gcode(print, &result);
     REQUIRE_FALSE(gcode.empty());
+    CHECK(gcode.find(";Multi extruder pre cooling") != std::string::npos);
+    CHECK(gcode.find(";Multi extruder pre heating") != std::string::npos);
     const auto &stats = result.print_statistics;
     CAPTURE(stats.total_filament_changes, stats.total_filament_load_time, stats.total_filament_unload_time, stats.total_tool_change_time);
     REQUIRE(stats.total_filament_changes >= 100);
     CHECK_THAT(stats.total_filament_load_time, Catch::Matchers::WithinAbs(30., 1e-3));
     CHECK_THAT(stats.total_filament_unload_time, Catch::Matchers::WithinAbs(28., 1e-3));
     CHECK_THAT(stats.total_tool_change_time, Catch::Matchers::WithinAbs(4. * stats.total_filament_changes, 1e-3));
+}
+
+TEST_CASE("P3C rack temperatures are independent of progress reporting", "[MultiDiameter][GCodeProcessor]")
+{
+    const bool disable_m73 = GENERATE(false, true);
+    CAPTURE(disable_m73);
+    DynamicPrintConfig config = reference_config({{"disable_m73", disable_m73}});
+    Print print;
+    Model model;
+    two_parts(print, model, config, 12.);
+    const std::string gcode = Test::gcode(print);
+    CHECK(gcode.find(" S80 N0 C ;Multi extruder pre cooling") != std::string::npos);
+    CHECK(gcode.find(" N0 W ;Multi extruder pre heating") != std::string::npos);
+    if (disable_m73) {
+        CHECK(gcode.find("\nM73 ") == std::string::npos);
+    } else {
+        CHECK(gcode.find("\nM73 E0\n") != std::string::npos);
+        CHECK(gcode.find("\nM73 L1\n") != std::string::npos);
+        CHECK(gcode.find("\nM73 P100 R0") != std::string::npos);
+    }
 }
 
 TEST_CASE("P3C multi diameter parts extrude with their mapped nozzles and planned hotends", "[MultiDiameter]")
