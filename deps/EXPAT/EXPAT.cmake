@@ -10,8 +10,8 @@ if (MSVC)
 endif ()
 
 orcaslicer_add_cmake_project(EXPAT
-    URL https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.gz
-    URL_HASH SHA256=5466a341f9c692ef7a958a6881311be597f8e1ce345984cf78414f54793dea4c
+    URL https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.gz
+    URL_HASH SHA256=b3e3fcbb629e4d357a9cc0af5b146b85959bcf1cefe87e529d2c0a9234be737f
     CMAKE_ARGS
         "${_expat_c_flags_line}"
         -DBUILD_SHARED_LIBS=OFF
