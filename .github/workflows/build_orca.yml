@@ -623,6 +623,22 @@ jobs:
           .\build_win.bat -s --tests -i --arch ${{ inputs.arch }} --build-dir $env:BUILD_DIR --deps-dir $deps @flags
         shell: pwsh
 
+      - name: Check bundled Python stable ABI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          @'
+          import ctypes
+          import sys
+          from pathlib import Path
+
+          # abi3 extensions use python3.dll, which forwards to the running versioned DLL.
+          stable = ctypes.WinDLL(str(Path(sys.executable).with_name("python3.dll")))
+          assert ctypes.cast(stable.Py_GetVersion, ctypes.c_void_p).value == ctypes.cast(
+              ctypes.pythonapi.Py_GetVersion, ctypes.c_void_p
+          ).value, "python3.dll does not forward to the bundled Python runtime"
+          '@ | & "$env:BUILD_DIR/OrcaSlicer/python/python.exe" -I -B -
+
       - name: Build system preset cache (Windows)
         if: runner.os == 'Windows'
         shell: cmd
