@@ -3453,7 +3453,7 @@ CreatePresetSuccessfulDialog::CreatePresetSuccessfulDialog(wxWindow *parent, con
 
     wxBoxSizer *horizontal_sizer = new wxBoxSizer(wxHORIZONTAL);
 
-    wxStaticBitmap *success_bitmap = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("create_success", nullptr, FromDIP(64)));
+    wxStaticBitmap *success_bitmap = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("create_success", this, 64)); // ORCA the value is scaled inside create_scaled_bitmap, for the screen the dialog is on
     horizontal_sizer->Add(success_bitmap, 0, wxALIGN_TOP | wxRIGHT, FromDIP(15));
 
     wxBoxSizer *success_text_sizer = new wxBoxSizer(wxVERTICAL);
