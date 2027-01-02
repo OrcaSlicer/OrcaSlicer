@@ -316,7 +316,7 @@ MultiMachineManagerPage::MultiMachineManagerPage(wxWindow* parent)
     auto sizer_button_printer = new wxBoxSizer(wxHORIZONTAL);
     sizer_button_printer->SetMinSize(wxSize(FromDIP(DEVICE_ITEM_MAX_WIDTH), -1));
     m_button_edit = new Button(m_main_panel, _L("Edit Printers"));
-    m_button_edit->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
+    m_button_edit->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
 
     m_button_edit->Bind(wxEVT_BUTTON, [this](wxCommandEvent& evt) {
         MultiMachinePickPage dlg;
@@ -417,7 +417,7 @@ MultiMachineManagerPage::MultiMachineManagerPage(wxWindow* parent)
     m_tip_text->Wrap(-1);
 
     m_button_add = new Button(m_main_panel, _L("Add"));
-    m_button_add->SetStyle(ButtonStyle::Confirm, ButtonType::Parameter);
+    m_button_add->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
 
     m_button_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent& evt) {
         MultiMachinePickPage dlg;
