@@ -61,6 +61,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <cstdlib>
 #include <sstream>
+#include <stdexcept>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -2829,14 +2830,14 @@ TEST_CASE("Organic tree supports place a support blocker at its own height above
 // feature: this is the generator every printer uses.
 TEST_CASE("Organic tree supports keep their distance from the part", "[Print][Support]")
 {
-    // A 20 mm cube carrying a 60 x 60 mm plate: a 20 mm wide ceiling all around the
-    // cube, 16 mm above the bed, with the cube's four corners in the way of the branches
-    // that drop from it.  The plate reaches into the cube so the two shells overlap
-    // instead of sharing a face.
-    indexed_triangle_set its   = its_make_cube(20., 20., 20.);
-    indexed_triangle_set plate = its_make_cube(60., 60., 4.);
-    its_translate(its, Vec3f(20.f, 20.f, 0.f));
-    its_translate(plate, Vec3f(0.f, 0.f, 16.f));
+    // An 8 mm cube carrying a 24 x 24 mm plate, 6 mm above the bed. The cube's
+    // four corners obstruct branches below the surrounding 8 mm overhang. Keep
+    // this clearance fixture small: a broad, tall canopy also exercises expensive
+    // hollow-trunk reconstruction. Overlapping shells avoid a coplanar join.
+    indexed_triangle_set its   = its_make_cube(8., 8., 8.);
+    indexed_triangle_set plate = its_make_cube(24., 24., 2.);
+    its_translate(its, Vec3f(8.f, 8.f, 0.f));
+    its_translate(plate, Vec3f(0.f, 0.f, 6.f));
     its_merge(its, plate);
     TriangleMesh mesh(std::move(its));
 
@@ -2849,6 +2850,8 @@ TEST_CASE("Organic tree supports keep their distance from the part", "[Print][Su
         { "support_type",               "tree(auto)" },
         { "support_style",              "organic" },
         { "support_threshold_angle",    30 },
+        { "support_object_xy_distance", 0.35 },
+        { "support_line_width",         0.4 },
     });
     Print print;
     Model model;
@@ -3458,6 +3461,51 @@ TEST_CASE("Changing the walls regenerates only the supports that depend on them"
     print.apply(model, config);
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
     CHECK(print.objects().front()->is_step_done(posSupportMaterial) == ! regenerated);
+}
+
+// The first slice of a sharp edge is narrower than a wall. The Organic supports keep no gap from it where no wall
+// prints it, and hold it where something does, so they depend on the walls though they neither leave out bridges nor
+// stand on the model.
+TEST_CASE("Changing the walls regenerates the Organic supports under a sharp edge", "[Print][Support][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "enable_support", 1 },
+                                    { "support_type", "tree(auto)" },
+                                    { "support_style", "organic" },
+                                    { "support_on_build_plate_only", 1 },
+                                    { "max_bridge_length", 0 },
+                                    { "thick_bridges", 0 },
+                                    { "layer_height", 0.2 },
+                                    { "initial_layer_print_height", 0.2 },
+                                    { "wall_generator", "classic" },
+                                    { "wall_loops", 1 },
+                                    { "gcode_comments", 1 } });
+    // A cube standing on an edge 5 mm over the bed, and one on the bed.
+    TriangleMesh mesh = make_cube(10., 10., 10.);
+    mesh.rotate_y(float(PI / 4.));
+    mesh.translate(0.f, 0.f, 5.f - float(mesh.bounding_box().min.z()));
+    TriangleMesh anchor = make_cube(1., 1., 1.);
+    anchor.translate(-20.f, 0.f, 0.f);
+    mesh.merge(anchor);
+    mesh.translate(90.f, 90.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config, nullptr, false);
+    print.process();
+    const std::string first = support_extrusions(*print.objects().front());
+    REQUIRE_FALSE(first.empty());
+
+    config.set_deserialize_strict("wall_loops", "0");
+    print.apply(model, config);
+    print.process();
+
+    Print fresh;
+    Model fresh_model;
+    init_print({ mesh }, fresh, fresh_model, config, nullptr, false);
+    fresh.process();
+    const std::string expected = support_extrusions(*fresh.objects().front());
+    REQUIRE((expected != first));
+    CHECK((support_extrusions(*print.objects().front()) == expected));
 }
 
 // Regression: the tree supports, and the check whether an object needs supports, keep their own overhangs in the layers
@@ -4286,6 +4334,52 @@ TEST_CASE("Slicing several objects cancelled from another thread and run again g
         print.restart();
         CHECK(toolpaths(Test::gcode(print)) == fresh);
     }
+}
+
+TEST_CASE("An object whose supports fail leaves the supports of the others whole", "[Print][Support][Regression]")
+{
+    // The second object to come to its supports fails there while the first one is at work on its own: cut short, the
+    // supports of the first one would count as done, and slicing again would generate those of the second one only.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "tree(auto)" },
+        { "support_style", "organic" },
+        // The test print is centred on the origin, and tree support is clipped to the bed.
+        { "printable_area", "-100x-100,100x-100,100x100,-100x100" } });
+    const auto prepare = [&config](Print &print, Model &model) {
+        // A plate on a post each, of two heights.
+        std::vector<TriangleMesh> meshes;
+        for (const double height : { 5., 6. }) {
+            TriangleMesh mesh = make_cube(3., 3., height + .5), plate = make_cube(15., 15., 1.);
+            plate.translate(-6.f, -6.f, float(height));
+            mesh.merge(plate);
+            meshes.push_back(std::move(mesh));
+        }
+        Test::init_print(std::move(meshes), print, model, config);
+    };
+    Print fresh, print;
+    Model fresh_model, model;
+    prepare(fresh, fresh_model);
+    const std::string expected = toolpaths(Test::gcode(fresh));
+    REQUIRE(fresh.objects().size() == 2);
+    for (const PrintObject *object : fresh.objects())
+        REQUIRE(std::any_of(object->support_layers().begin(), object->support_layers().end(),
+            [](const SupportLayer *layer) { return ! layer->support_fills.empty(); }));
+
+    prepare(print, model);
+    // Each object reports 50 % once, as it starts its supports.
+    std::atomic<int> started { 0 };
+    print.set_status_callback([&started](const PrintBase::SlicingStatus &status) {
+        if (status.percent != 50)
+            return;
+        if (++ started == 2)
+            throw std::runtime_error("supports");
+        // The other object comes to its supports meanwhile.
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    });
+    CHECK_THROWS_AS(print.process(), std::runtime_error);
+    CHECK(started == 2);
+    // Without the callback, which gcode() takes off.
+    CHECK(toolpaths(Test::gcode(print)) == expected);
 }
 
 TEST_CASE("Slicing several objects calls the status callback one status at a time", "[Print]")

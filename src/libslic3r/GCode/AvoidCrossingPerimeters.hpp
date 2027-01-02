@@ -6,6 +6,8 @@
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include <memory>
+#include <utility>
 #include <vector>
 #include "libslic3r/MultiMaterialSegmentation.hpp"
 
@@ -55,7 +57,34 @@ public:
         }
     };
 
+    // What planning the travels of a layer needs and no travel changes.
+    struct LayerData {
+        const Layer             *layer { nullptr };
+        // Lslices offseted by half an external perimeter width. Used for detection if line or polyline is inside of any
+        // polygon.
+        ExPolygons               lslices_offset;
+        std::vector<BoundingBox> lslices_offset_bboxes;
+        // Used for detection of line or polyline is inside of any polygon.
+        EdgeGrid::Grid           grid_lslice;
+        // For travels inside the object, and the extents of its polygons.
+        Boundary                 internal;
+        BoundingBox              internal_extents;
+    };
+    // Shared and never copied: the grids point into the polygons next to them.
+    using LayerDataPtr  = std::shared_ptr<const LayerData>;
+    using LayerDataPtrs = std::vector<LayerDataPtr>;
+
+    // Reads the layer, the object layer below a support layer, the config and the filaments of the model's parts. The
+    // export changes none of them, so it prepares its layers ahead, several at a time.
+    static LayerDataPtr prepare_layer(const Layer &layer);
+    // Takes the layers prepared for the print z about to be generated, replacing the previous ones. A layer that is not
+    // among them is prepared on the spot.
+    void        set_prepared_layers(LayerDataPtrs &&layers) { m_prepared_layers = std::move(layers); }
+
 private:
+    LayerDataPtr                    layer_data(const Layer &layer) const;
+    std::shared_ptr<const Boundary> internal_boundary(const Layer &layer, const Point &start, const Point &end) const;
+
     bool           m_use_external_mp { false };
     // just for the next travel move
     bool           m_use_external_mp_once { false };
@@ -63,13 +92,11 @@ private:
     // we enable it by default for the first travel move in print
     bool           m_disabled_once { true };
 
-    // Lslices offseted by half an external perimeter width. Used for detection if line or polyline is inside of any polygon.
-    ExPolygons               m_lslices_offset;
-    std::vector<BoundingBox> m_lslices_offset_bboxes;
-    // Used for detection of line or polyline is inside of any polygon.
-    EdgeGrid::Grid m_grid_lslice;
-    // Store all needed data for travels inside object
-    Boundary m_internal;
+    LayerDataPtrs                   m_prepared_layers;
+    // The layer passed to init_layer().
+    LayerDataPtr                    m_layer_data { std::make_shared<const LayerData>() };
+    // All needed data for travels inside object, null until a travel needs it.
+    std::shared_ptr<const Boundary> m_internal;
     // Store all needed data for travels outside object
     Boundary m_external;
 };

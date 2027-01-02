@@ -19,6 +19,7 @@ add_executable(${_TEST_NAME}_tests
     test_aabbindirect.cpp
     test_appconfig.cpp
     test_arachne_walls.cpp
+    test_arc_fitter.cpp
     test_arrange.cpp
     test_assemble_list.cpp
     test_bambu_networking.cpp
@@ -62,6 +63,7 @@ add_executable(${_TEST_NAME}_tests
     test_expolygon.cpp
     test_exclusion_volumes.cpp
     test_fill_corner_smoothing.cpp
+    test_tree_support.cpp
     test_filament_mixer.cpp
     test_lane_feeds.cpp
     test_lane_layout.cpp
@@ -139,9 +141,10 @@ if (TARGET OpenVDB::openvdb)
     target_sources(${_TEST_NAME}_tests PRIVATE test_hollowing.cpp)
 endif()
 
-# libslic3r links Draco privately; test_drc.cpp encodes its own fixtures.
+# libslic3r links Draco and Clipper2 privately; test_drc.cpp encodes its own fixtures, and
+# test_clipper_offset.cpp asks Clipper2 whether it dropped a hole.
 find_package(Draco REQUIRED)
-target_link_libraries(${_TEST_NAME}_tests test_common libslic3r draco::draco Catch2::Catch2WithMain)
+target_link_libraries(${_TEST_NAME}_tests test_common libslic3r draco::draco Clipper2 Catch2::Catch2WithMain)
 target_include_directories(${_TEST_NAME}_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY)
     add_precompiled_header(${_TEST_NAME}_tests ${CMAKE_SOURCE_DIR}/src/libslic3r/pchheader.hpp FORCEINCLUDE)

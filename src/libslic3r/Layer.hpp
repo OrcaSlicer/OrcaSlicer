@@ -291,10 +291,10 @@ protected:
     virtual ~Layer();
 
 //BBS: method to simplify support path
-    void    simplify_support_entity_collection(ExtrusionEntityCollection* entity_collection);
-    void    simplify_support_path(ExtrusionPath* path);
-    void    simplify_support_multi_path(ExtrusionMultiPath* multipath);
-    void    simplify_support_loop(ExtrusionLoop* loop);
+    void    simplify_support_entity_collection(ExtrusionEntityCollection* entity_collection) const;
+    void    simplify_support_path(ExtrusionPath* path) const;
+    void    simplify_support_multi_path(ExtrusionMultiPath* multipath) const;
+    void    simplify_support_loop(ExtrusionLoop* loop) const;
 
 private:
     // Sequential index of layer, 0-based, offsetted by number of raft layers.
@@ -329,6 +329,9 @@ public:
     size_t                      interface_id() const { return m_interface_id; }
 
     void simplify_support_extrusion_path() { this->simplify_support_entity_collection(&support_fills); }
+    // The same for paths made for the layer later on.
+    void simplify_support_extrusion_path(ExtrusionEntityCollection &fills) const
+        { this->simplify_support_entity_collection(&fills); }
 
 protected:
     friend class PrintObject;

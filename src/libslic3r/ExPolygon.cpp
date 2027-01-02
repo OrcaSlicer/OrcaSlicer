@@ -88,7 +88,6 @@ bool ExPolygon::contains(const Polyline &polyline) const
 {
     BoundingBox bbox1 = get_extents(*this);
     BoundingBox bbox2 = get_extents(polyline);
-    bbox2.inflated(1);
     if (!bbox1.overlap(bbox2))
         return false;
 
@@ -108,7 +107,11 @@ bool ExPolygon::contains(const Polyline &polyline) const
         }
     }
 
-    return diff_pl(polyline, *this).empty();
+    // Only the edges near the polyline tell: cut to its box, the outlines keep each edge that meets the box and wind
+    // round each point in it as often. The island of a wide support has many thousands of them. Whether a polyline
+    // running along an edge is inside is up to Clipper either way.
+    const BoundingBox around = bbox2.inflated(SCALED_EPSILON);
+    return diff_pl(polyline, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this, around)).empty();
 }
 
 bool ExPolygon::contains(const Polylines &polylines) const

@@ -3015,21 +3015,32 @@ std::vector<int> ModelVolume::get_extruders() const
         || this->is_precise_seam()) // Precise Seam is non-printing helper geometry
         return std::vector<int>();
 
-    if (mmu_segmentation_facets.timestamp() != mmuseg_ts) {
+    // The G-code export asks from several threads at once, so the cache is read and written under a lock. As in
+    // is_splittable(), the filaments are collected outside it.
+    static std::mutex cache_mutex;
+    const Timestamp   timestamp = mmu_segmentation_facets.timestamp();
+    std::vector<int>  volume_extruders;
+    bool              cached;
+    {
+        std::scoped_lock<std::mutex> lock(cache_mutex);
+        cached = mmuseg_ts == timestamp;
+        if (cached)
+            volume_extruders = mmuseg_extruders;
+    }
+    if (!cached) {
         std::vector<indexed_triangle_set> its_per_type;
-        mmuseg_extruders.clear();
-        mmuseg_ts = mmu_segmentation_facets.timestamp();
         mmu_segmentation_facets.get_facets(*this, its_per_type);
         for (int idx = 1; idx < its_per_type.size(); idx++) {
             indexed_triangle_set& its = its_per_type[idx];
             if (its.indices.empty())
                 continue;
 
-            mmuseg_extruders.push_back(idx);
+            volume_extruders.push_back(idx);
         }
+        std::scoped_lock<std::mutex> lock(cache_mutex);
+        mmuseg_extruders = volume_extruders;
+        mmuseg_ts        = timestamp;
     }
-
-    std::vector<int> volume_extruders = mmuseg_extruders;
 
     int volume_extruder_id = this->extruder_id();
     if (volume_extruder_id > 0)

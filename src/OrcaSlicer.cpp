@@ -105,6 +105,7 @@
 #include "libslic3r/Platform.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Support/OrganicToolpaths.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -272,6 +273,8 @@ typedef struct _sliced_info {
     bool                strict_mode {false};
 }sliced_info_t;
 std::vector<PrintBase::SlicingStatus> g_slicing_warnings;
+// The objects generate their support in parallel, each reporting its warnings from a thread of its own.
+std::mutex g_slicing_warnings_mutex;
 
 #if defined(__linux__) || defined(__LINUX__)
 #define PIPE_BUFFER_SIZE 512
@@ -461,7 +464,10 @@ cli_callback_mgr_t g_cli_callback_mgr;
 void cli_status_callback(const PrintBase::SlicingStatus& slicing_status)
 {
     if (slicing_status.warning_step != -1) {
-        g_slicing_warnings.push_back(slicing_status);
+        {
+            std::lock_guard<std::mutex> lock(g_slicing_warnings_mutex);
+            g_slicing_warnings.push_back(slicing_status);
+        }
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": percent=%1%, warning_step=%2%, message=%3%, message_type=%4%, flag=%5%")
             %slicing_status.percent %slicing_status.warning_step %slicing_status.text %(int)(slicing_status.message_type) %slicing_status.flags;
     }
@@ -473,6 +479,7 @@ void cli_status_callback(const PrintBase::SlicingStatus& slicing_status)
 void default_status_callback(const PrintBase::SlicingStatus& slicing_status)
 {
     if (slicing_status.warning_step != -1) {
+        std::lock_guard<std::mutex> lock(g_slicing_warnings_mutex);
         g_slicing_warnings.push_back(slicing_status);
     }
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": percent=%1%, warning_step=%2%, message=%3%, message_type=%4%")%slicing_status.percent %slicing_status.warning_step %slicing_status.text %(int)(slicing_status.message_type);
@@ -1453,9 +1460,9 @@ int CLI::run(int argc, char **argv)
     sliced_info_t sliced_info;
     // Read up front so result.json reports it for early failures too.
     sliced_info.strict_mode = m_config.opt_bool("strict");
-    // --no-check skips the check behind the only NON_CRITICAL warning --strict acts on
-    // (support needed but disabled), from the point it appears among the actions. The pair
-    // would make --strict a no-op or depend on argument order, so refuse it.
+    // --no-check skips the check behind a NON_CRITICAL warning --strict acts on (support needed
+    // but disabled), from the point it appears among the actions. The pair would make --strict
+    // miss it or depend on argument order, so refuse it.
     if (sliced_info.strict_mode && m_config.opt_bool("no_check")) {
         boost::nowide::cerr << "--strict cannot be combined with --no-check" << std::endl;
         record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
@@ -7280,45 +7287,45 @@ int CLI::run(int argc, char **argv)
                                        flush_and_exit(CLI_GCODE_PATH_CONFLICTS);
                                     }
 
-                                    //check the warnings
-                                    if (!g_slicing_warnings.empty())
-                                    {
-                                        for (unsigned int i = 0; i < g_slicing_warnings.size(); i++)
-                                        {
-                                            PrintBase::SlicingStatus& status = g_slicing_warnings[i];
-                                            if ((status.warning_step != -1) && (status.message_type != PrintStateBase::SlicingDefaultNotification))
-                                            {
-                                                sliced_plate_info.warning_message = status.text;
+                                    // The events of the Organic support warning may lag it: take those that stand from
+                                    // the support steps.
+                                    g_slicing_warnings.erase(std::remove_if(g_slicing_warnings.begin(), g_slicing_warnings.end(),
+                                        [](const PrintBase::SlicingStatus &status) { return status.message_type == PrintStateBase::SlicingOrganicSupportWarning; }),
+                                        g_slicing_warnings.end());
+                                    append(g_slicing_warnings, organic_support_warning_statuses(*print_fff));
 
-                                                if (status.warning_level == PrintStateBase::WarningLevel::NON_CRITICAL) {
-                                                    BOOST_LOG_TRIVIAL(warning) << "plate "<< index+1<< ": found NON_CRITICAL slicing warnings: "<<status.text <<std::endl;
-                                                    // Always record for AI/CI consumers; under --strict, elevate to a
-                                                    // non-zero exit so scripted pipelines don't ship a "warning OK" slice.
-                                                    cli_record_warning(sliced_info, "slicing_warning_non_critical",
-                                                                       nlohmann::json{{"plate_id", index+1}, {"text", status.text}});
-                                                    if (sliced_info.strict_mode) {
-                                                        sliced_info.sliced_plates.push_back(sliced_plate_info);
-                                                        record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info);
-                                                        flush_and_exit(CLI_SLICING_ERROR);
-                                                    }
-                                                }
-                                                else {
-                                                    BOOST_LOG_TRIVIAL(warning) << boost::format("plate %1%: found slicing warnings: %2%, no_check=%3%")%(index+1) %status.text %no_check;
-                                                    if (!no_check) {
-                                                        //only following message will be reported under import mode
-                                                        if (status.message_type == PrintStateBase::SlicingEmptyGcodeLayers
-                                                            || status.message_type == PrintStateBase::SlicingGcodeOverlap)
-                                                        {
-                                                            sliced_info.sliced_plates.push_back(sliced_plate_info);
-                                                            record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info);
-                                                            flush_and_exit(CLI_SLICING_ERROR);
-                                                        }
-                                                    }
-                                                }
+                                    // Records the warnings raised since the last call. True if the plate fails for one of them.
+                                    auto check_warnings = [&]() {
+                                        bool failed = false;
+                                        for (const PrintBase::SlicingStatus &status : g_slicing_warnings) {
+                                            if (status.warning_step == -1 || status.message_type == PrintStateBase::SlicingDefaultNotification)
+                                                continue;
+                                            sliced_plate_info.warning_message = status.text;
+                                            if (status.warning_level == PrintStateBase::WarningLevel::NON_CRITICAL) {
+                                                BOOST_LOG_TRIVIAL(warning) << "plate "<< index+1<< ": found NON_CRITICAL slicing warnings: "<<status.text <<std::endl;
+                                                // Always record for AI/CI consumers; under --strict, elevate to a
+                                                // non-zero exit so scripted pipelines don't ship a "warning OK" slice.
+                                                cli_record_warning(sliced_info, "slicing_warning_non_critical",
+                                                                   nlohmann::json{{"plate_id", index+1}, {"text", status.text}});
+                                                failed = sliced_info.strict_mode;
+                                            }
+                                            else {
+                                                BOOST_LOG_TRIVIAL(warning) << boost::format("plate %1%: found slicing warnings: %2%, no_check=%3%")%(index+1) %status.text %no_check;
+                                                //only following message will be reported under import mode
+                                                failed = !no_check && (status.message_type == PrintStateBase::SlicingEmptyGcodeLayers
+                                                    || status.message_type == PrintStateBase::SlicingGcodeOverlap);
+                                            }
+                                            if (failed) {
+                                                sliced_info.sliced_plates.push_back(sliced_plate_info);
+                                                record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                                                break;
                                             }
                                         }
                                         g_slicing_warnings.clear();
-                                    }
+                                        return failed;
+                                    };
+                                    if (check_warnings())
+                                        flush_and_exit(CLI_SLICING_ERROR);
                                     sliced_plate_info.triangle_count = plate_triangle_counts[index];
 
                                     // The outfile is processed by a PlaceholderParser.
@@ -7346,6 +7353,10 @@ int CLI::run(int argc, char **argv)
                                         record_exit_reson(outfile_dir, CLI_GCODE_PATH_IN_UNPRINTABLE_AREA, index + 1, cli_errors[CLI_GCODE_PATH_IN_UNPRINTABLE_AREA], sliced_info);
                                         flush_and_exit(CLI_GCODE_PATH_IN_UNPRINTABLE_AREA);
                                     }
+                                    // The export can warn too. Left in the list, its warnings would count against the next plate, and those
+                                    // of the last plate would be lost.
+                                    if (check_warnings())
+                                        flush_and_exit(CLI_SLICING_ERROR);
                                     // Without an output directory the G-code is a temporary file, kept only in an exported 3MF.
                                     if (export_statistics && !outfile_dir.empty()) {
                                         try {

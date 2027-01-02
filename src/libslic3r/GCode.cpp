@@ -15,6 +15,7 @@
 #include "GCode/SpareBlocks.hpp"
 #include "GCode/CoolingBuffer.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
+#include "GCode/AvoidCrossingPerimeters.hpp"
 #include "CustomGCode.hpp"
 #include "GCode/TimelapsePosPicker.hpp"
 #include "ExPolygon.hpp"
@@ -160,6 +161,7 @@ using namespace std::literals::string_view_literals;
 #include "Extruder.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "FilamentMixer.hpp"
+#include "Support/OrganicToolpaths.hpp"
 #include "Format/STEP.hpp"
 #include "Model.hpp"
 #include "MultiNozzleUtils.hpp"
@@ -2397,6 +2399,22 @@ void GCode::PlaceholderParserIntegration::validate_output_vector_variables()
     }
 }
 
+// 0-based filament that prints the belt brim of an object on a layer. For a mixed filament it is a component, the one
+// printed last where the layer is split into sublayers: no lower one then prints beside a brim line of full height.
+static unsigned int belt_brim_extruder(const PrintObject &object, const LayerTools &layer_tools)
+{
+    const unsigned int filament = object.belt_brim_filament() - 1; // 1-based there
+    const LayerTools::MixedSubLayerGroup *group = layer_tools.mixed_group_by_slot(filament);
+    return group != nullptr ? group->components_0based.back() : layer_tools.resolve_mixed(filament);
+}
+
+// Whether a band of the object's belt brim prints on an object layer.
+static bool has_belt_brim_band(const PrintObject &object, const Layer &object_layer)
+{
+    const std::vector<ExtrusionEntityCollection> &by_layer = object.belt_brim_by_layer();
+    return object_layer.id() < by_layer.size() && ! by_layer[object_layer.id()].empty();
+}
+
 // Collect pairs of object_layer + support_layer sorted by print_z.
 // object_layer & support_layer are considered to be on the same print_z, if they are not further than EPSILON.
 // Belt printers: whether an object layer writes anything, its own extrusions or a belt
@@ -2404,21 +2422,14 @@ void GCode::PlaceholderParserIntegration::validate_output_vector_variables()
 // that do not) and the layer count.
 static bool belt_object_layer_prints_something(const PrintObject &object, const Layer &layer)
 {
-    if (layer.has_extrusions())
-        return true;
-    if (object.has_belt_brim()) {
-        const auto  &by_layer = object.belt_brim_by_layer();
-        const size_t id       = layer.id();
-        if (id < by_layer.size() && ! by_layer[id].empty())
-            return true;
-    }
-    return false;
+    return layer.has_extrusions() || (object.has_belt_brim() && has_belt_brim_band(object, layer));
 }
 
 std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObject& object, bool skip_empty_first_layer)
 {
     std::vector<GCode::LayerToPrint> layers_to_print;
-    layers_to_print.reserve(object.layers().size() + object.support_layers().size());
+    layers_to_print.reserve(object.layers().size() + object.support_layers().size() +
+                            object.belt_brim_prologue().size());
 
     /*
     // Calculate a minimum support layer height as a minimum over all extruders, but not smaller than 10um.
@@ -2449,7 +2460,8 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
     size_t idx_support_layer = 0;
     size_t idx_brim_band = 0;
     const auto &brim_bands = object.belt_brim_prologue();   // ordered by ascending print_z
-    const LayerToPrint* last_extrusion_layer = nullptr;
+    // A copy: a pointer into layers_to_print would dangle once the vector grows.
+    std::optional<LayerToPrint> last_extrusion_layer;
     while (idx_object_layer < object.layers().size() || idx_support_layer < object.support_layers().size()
         || idx_brim_band < brim_bands.size()) {
         LayerToPrint layer_to_print;
@@ -2542,14 +2554,14 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
                 // and keep flagging genuine *internal* gaps (which on a belt may still be an
                 // over-angle overhang that would print into air).
                 const bool belt_leading_gap = object.print()->config().belt_printer.value
-                                           && last_extrusion_layer == nullptr;
+                                           && ! last_extrusion_layer;
                 if (!belt_leading_gap)
                     warning_ranges.emplace_back(std::make_pair((last_extrusion_layer ? last_extrusion_layer->print_z() : 0.), layers_to_print.back().print_z()));
             }
         }
         // Remember last layer with extrusions.
         if (has_extrusions)
-            last_extrusion_layer = &layers_to_print.back();
+            last_extrusion_layer = layer_to_print;
     }
 
     // ORCA-Belt: objects print at their position along the belt, so the first
@@ -2961,6 +2973,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     // BBS
     m_curr_print = print;
     m_overhang_layers_cache.valid = false;
+    m_retract_when_crossing_perimeters = {};
     m_skirt_group_done.clear();
     m_pending_start_gcode_position.reset();
     m_exclusion_volume_travel_avoidance.init(print->config(), print->get_plate_origin());
@@ -3706,6 +3719,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     std::vector<const PrintInstance*> 					print_object_instances_ordering;
     std::vector<const PrintInstance*>::const_iterator 	print_object_instance_sequential_active;
     std::vector<const PrintInstance *>::const_iterator  first_has_extrude_print_object;
+    // What the tool orderings print, by object those of all the objects: tool_ordering is left at that of the last one.
+    std::vector<unsigned int>                           printed_filaments;
     //resize
     first_non_support_filaments.resize(print.config().nozzle_diameter.size(), -1);
     first_filaments.resize(print.config().nozzle_diameter.size(), -1);
@@ -3724,6 +3739,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         print_object_instance_sequential_active = print_object_instances_ordering.begin();
         first_has_extrude_print_object          = print_object_instance_sequential_active;
         bool find_fist_non_support_filament = false;
+        // The filaments assigned in the print, with the components of a mixed filament instead of its slot.
+        std::vector<unsigned int> writer_filaments = expand_mixed_filaments(print.extruders(),
+            print.config().filament_is_mixed.values, print.config().filament_mixed_components.values);
         for (; print_object_instance_sequential_active != print_object_instances_ordering.end(); ++ print_object_instance_sequential_active) {
             auto cached_ordering = use_seq_dynamic_cache ? seq_dynamic_orderings.find((*print_object_instance_sequential_active)->print_object) : seq_dynamic_orderings.end();
             if (cached_ordering != seq_dynamic_orderings.end()) {
@@ -3732,6 +3750,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 tool_ordering = ToolOrdering(*(*print_object_instance_sequential_active)->print_object, initial_extruder_id);
                 tool_ordering.sort_and_build_data(*(*print_object_instance_sequential_active)->print_object,initial_extruder_id);
             }
+            append(printed_filaments, tool_ordering.all_extruders());
             // Each instance prints the object's layers separately.
             m_layer_count += count_printed_layers(std::vector<const PrintObject *>{(*print_object_instance_sequential_active)->print_object}, tool_ordering);
             float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
@@ -3751,8 +3770,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // No object to print was found, cancel the G-code export.
             throw Slic3r::SlicingError(_(L("No object can be printed. It may be too small.")));
         // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
-        // Use the extruder IDs collected from Regions.
-        this->set_extruders(print.extruders());
+        // Use the extruder IDs collected from Regions and those of the tool orderings, which can also print the prime
+        // tower's own filament or the slot of a mixed filament that lost a component. The list has to hold every filament
+        // printed: the writer takes the next one for one missing there, or reads past the end.
+        append(writer_filaments, printed_filaments);
+        sort_remove_duplicates(writer_filaments);
+        this->set_extruders(writer_filaments);
 
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
     } else {
@@ -3785,7 +3808,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
         // In non-sequential print, the printing extruders may have been modified by the extruder switches stored in Model::custom_gcode_per_print_z.
         // Therefore initialize the printing extruders from there.
-        this->set_extruders(tool_ordering.all_extruders());
+        printed_filaments = tool_ordering.all_extruders();
+        this->set_extruders(printed_filaments);
         print_object_instances_ordering =
             // By default, order object instances using nearest-neighbor chaining plus
             // 2-opt and crossing-removal post-processing.
@@ -3811,6 +3835,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (initial_non_support_extruder_id == (unsigned int) -1)
         initial_non_support_extruder_id = initial_extruder_id;
 
+    m_organic_joined_flanges = organic_join_flanges(print_object_instances_ordering,
+        print.config().print_sequence == PrintSequence::ByObject,
+        [&tool_ordering](const PrintObject &object, ExtrusionRole role) {
+            if (tool_ordering.empty())
+                return -1;
+            WipingExtrusions &flushed = const_cast<LayerTools&>(tool_ordering.front()).wiping_extrusions();
+            return role == erSupportMaterial ? flushed.get_support_extruder_overrides(&object) :
+                flushed.get_support_interface_extruder_overrides(&object);
+        });
     print.throw_if_canceled();
 
     // Taken before the object loop, which reassigns initial_extruder_id when printing by object.
@@ -3971,7 +4004,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     //Orca: support max MAXIMUM_EXTRUDER_NUMBER extruders/filaments
     std::vector<unsigned char> is_extruder_used(std::max(size_t(MAXIMUM_EXTRUDER_NUMBER), print.config().filament_diameter.size()), 0);
-    for (unsigned int extruder : tool_ordering.all_extruders())
+    for (unsigned int extruder : printed_filaments)
         is_extruder_used[extruder] = true;
 
     // Orca IMEX: mark the LOGICAL filament slot each active SECONDARY carriage
@@ -3982,7 +4015,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // into a logical-indexed array marks the wrong slot.
     //
     // The primary is intentionally SKIPPED here — its filament is already
-    // covered by tool_ordering.all_extruders() above (which lists the slots the
+    // covered by printed_filaments above (which lists the slots the
     // objects on the plate are actually assigned to).  Marking the primary
     // again via the pem `first_filament_for_physical_head` fallback would
     // pollute is_extruder_used with the *first* slot routed to the primary's
@@ -5255,6 +5288,8 @@ struct PrecomputedLayer
 {
     size_t                                    index{size_t(-1)}; // size_t(-1) for the empty layer after the last
     std::vector<PrecomputedOverhangLayer>     overhang_layers;
+    // Empty unless travels avoid crossing walls.
+    AvoidCrossingPerimeters::LayerDataPtrs    travel_layers;
 };
 } // namespace
 
@@ -5409,10 +5444,30 @@ std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vect
     return out;
 }
 
-// Hands out the index of each layer to process_layers(), then computes the layers' overhang data in parallel.
+// What planning the travels on `layers` needs, for each object layer and each support layer with something to print.
+static AvoidCrossingPerimeters::LayerDataPtrs precompute_travel_layers(const std::vector<GCode::LayerToPrint> &layers)
+{
+    AvoidCrossingPerimeters::LayerDataPtrs out;
+    // Identical objects share their layers.
+    std::unordered_set<const Layer *> prepared;
+    auto prepare = [&out, &prepared](const Layer &layer) {
+        if (prepared.insert(&layer).second)
+            out.push_back(AvoidCrossingPerimeters::prepare_layer(layer));
+    };
+    for (const GCode::LayerToPrint &layer : layers) {
+        if (layer.object_layer != nullptr)
+            prepare(*layer.object_layer);
+        if (layer.support_layer != nullptr && layer.support_layer->has_extrusions())
+            prepare(*layer.support_layer);
+    }
+    return out;
+}
+
+// Hands out the index of each layer to process_layers(), then computes the layers' overhang and travel data in
+// parallel.
 template<typename LayersAt>
 static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bool nop_layer, bool overhang_fan,
-                                      bool metadata, bool allow_arcs, LayersAt layers_at)
+                                      bool metadata, bool allow_arcs, bool avoid_crossing_walls, LayersAt layers_at)
 {
     return tbb::make_filter<void, PrecomputedLayer>(slic3r_tbb_filtermode::serial_in_order,
                [&next_index, layer_count, nop_layer](tbb::flow_control &fc) -> PrecomputedLayer {
@@ -5426,9 +5481,14 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                    return {};
                }) &
            tbb::make_filter<PrecomputedLayer, PrecomputedLayer>(slic3r_tbb_filtermode::parallel,
-               [layers_at, overhang_fan, metadata, allow_arcs](PrecomputedLayer layer) -> PrecomputedLayer {
-                   if (layer.index != size_t(-1))
-                       layer.overhang_layers = precompute_overhang_layers(layers_at(layer.index), overhang_fan, metadata, allow_arcs);
+               [layers_at, overhang_fan, metadata, allow_arcs,
+                avoid_crossing_walls](PrecomputedLayer layer) -> PrecomputedLayer {
+                   if (layer.index != size_t(-1)) {
+                       const std::vector<GCode::LayerToPrint> &layers = layers_at(layer.index);
+                       layer.overhang_layers = precompute_overhang_layers(layers, overhang_fan, metadata, allow_arcs);
+                       if (avoid_crossing_walls)
+                           layer.travel_layers = precompute_travel_layers(layers);
+                   }
                    return layer;
                });
 }
@@ -5518,6 +5578,7 @@ void GCode::process_layers(
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers), print.config().gcode_overhangs, !should_disable_arc_fitting(),
+        print.config().reduce_crossing_wall,
         [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print](PrecomputedLayer precomputed) -> LayerResult {
@@ -5537,6 +5598,7 @@ void GCode::process_layers(
             check_placeholder_parser_failed();
             print.throw_if_canceled();
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
+            m_avoid_crossing_perimeters.set_prepared_layers(std::move(precomputed.travel_layers));
             return this->process_layer(print, layer.second, layer_tools, &layer == &layers_to_print.back(), &print_object_instances_ordering, tool_ordering.get_most_used_extruder(), size_t(-1));
         });
     const auto spiral_mode = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
@@ -5595,8 +5657,9 @@ void GCode::process_layers(
         tbb::parallel_pipeline(12, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
     else
     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
-    // The estimator's precomputed data points into this print's layers.
+    // The precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
+    m_avoid_crossing_perimeters.set_prepared_layers({});
 
 }
 
@@ -5616,6 +5679,7 @@ void GCode::process_layers(
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers), print.config().gcode_overhangs, !should_disable_arc_fitting(),
+        print.config().reduce_crossing_wall,
         [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
@@ -5627,6 +5691,7 @@ void GCode::process_layers(
             check_placeholder_parser_failed();
             print.throw_if_canceled();
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
+            m_avoid_crossing_perimeters.set_prepared_layers(std::move(precomputed.travel_layers));
             return this->process_layer(print, { std::move(layer) }, tool_ordering.tools_for_layer(layer.print_z()), &layer == &layers_to_print.back(), nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder);
         });
     const auto spiral_mode = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
@@ -5682,8 +5747,9 @@ void GCode::process_layers(
         tbb::parallel_pipeline(12, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
     else
     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
-    // The estimator's precomputed data points into this print's layers.
+    // The precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
+    m_avoid_crossing_perimeters.set_prepared_layers({});
 }
 
 std::string GCode::placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_filament_id, const DynamicConfig *config_override)
@@ -5939,8 +6005,10 @@ void GCode::_print_first_layer_extruder_temperatures(GCodeOutputStream &file, Pr
             if (temp > 0)
                 file.write(m_writer.set_temperature(temp, wait, first_printing_extruder_id));
         } else {
-            // Set temperatures of all the printing extruders.
-            for (unsigned int tool_id : print.extruders()) {
+            // Set temperatures of all the printing extruders: those the writer knows. Print::extruders() also has the
+            // slot of a mixed filament, which is no tool, and filaments that print nothing. When the writer knows only
+            // filament 1 it names no tool, so that filament 1 would take their temperature.
+            for (unsigned int tool_id : m_writer.extruder_ids()) {
                 int temp = print.config().nozzle_temperature_initial_layer.get_at(get_filament_config_index((int)tool_id));
                 if (m_ooze_prevention.enable && tool_id != first_printing_extruder_id) {
                     if (print.config().idle_temperature.get_at(tool_id) == 0)
@@ -6421,11 +6489,7 @@ std::string GCode::generate_object_brim(
     // layer are emitted here; those below the object's first layer are apron and go
     // through process_belt_brim_layer() instead.
     if (object.has_belt_brim()) {
-        if (object_layer == nullptr)
-            return {};
-        const std::vector<ExtrusionEntityCollection> &by_layer = object.belt_brim_by_layer();
-        const size_t layer_idx = object_layer->id();
-        if (layer_idx >= by_layer.size() || by_layer[layer_idx].empty())
+        if (object_layer == nullptr || ! has_belt_brim_band(object, *object_layer))
             return {};
         std::string gcode;
         // The band geometry is in the object's local slicing frame, exactly like its
@@ -6442,7 +6506,7 @@ std::string GCode::generate_object_brim(
         this->set_origin(unscale(offset));
         this->on_set_origin(&object, offset);
         m_avoid_crossing_perimeters.use_external_mp();
-        for (const ExtrusionEntity *ee : by_layer[layer_idx].entities)
+        for (const ExtrusionEntity *ee : object.belt_brim_by_layer()[object_layer->id()].entities)
             if (ee != nullptr)
                 gcode += this->extrude_entity(*ee, "brim");
         m_avoid_crossing_perimeters.use_external_mp(false);
@@ -6630,7 +6694,7 @@ LayerResult GCode::process_belt_brim_layer(
     for (const unsigned int brim_extruder : layer_tools.extruders) {
         if (m_writer.filament() == nullptr || m_writer.filament()->id() != brim_extruder)
             gcode += this->set_extruder(brim_extruder, print_z);
-        gcode += this->emit_belt_brim_bands(print, layers, single_object_instance_idx, brim_extruder);
+        gcode += this->emit_belt_brim_bands(print, layers, layer_tools, single_object_instance_idx, brim_extruder);
     }
 
     result.gcode = std::move(gcode);
@@ -6645,6 +6709,7 @@ LayerResult GCode::process_belt_brim_layer(
 // object layer, takes the ordinary path, and the band would be silently dropped.
 std::string GCode::emit_belt_brim_bands(const Print                     &print,
                                         const std::vector<LayerToPrint> &layers,
+                                        const LayerTools                &layer_tools,
                                         const size_t                     single_object_instance_idx,
                                         const unsigned int               extruder_id)
 {
@@ -6654,8 +6719,7 @@ std::string GCode::emit_belt_brim_bands(const Print                     &print,
         if (band == nullptr || band->fills.empty() || ltp.original_object == nullptr)
             continue;
         const PrintObject &object = *ltp.original_object;
-        // belt_brim_filament() is 1-based.
-        if (! object.has_belt_brim() || static_cast<unsigned int>(object.belt_brim_filament() - 1) != extruder_id)
+        if (! object.has_belt_brim() || belt_brim_extruder(object, layer_tools) != extruder_id)
             continue;
         // Speeds, flow and retraction all read m_config.
         m_config.apply(print.default_region_config());
@@ -6968,6 +7032,14 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z
     config.set_key_value("farthest_point_timelapse_enabled", new ConfigOptionBool(m_farthest_point_timelapse.enabled));
     config.set_key_value("clear_to_x0", new ConfigOptionBool(m_timelapse_uses_clear_to_x0 && m_timelapse_pos_picker.get_is_clear_to_x0(ctx)));
     return config;
+}
+
+// What an instance prints of the support fills of a layer of its object, see organic_join_flanges().
+static const ExtrusionEntityCollection& printed_support(const OrganicJoinedFlanges &joined,
+    const ExtrusionEntityCollection &fills, const PrintInstance &instance)
+{
+    const auto it = joined.find({ &fills, &instance });
+    return it == joined.end() ? fills : it->second;
 }
 
 // In sequential mode, process_layer is called once per each object and its copy,
@@ -7902,8 +7974,39 @@ LayerResult GCode::process_layer(
     // object/support layer) whose brim filament is this pass's extruder, so each band
     // prints in the correct tool's pass (Finding B).  extruder_id is 0-based (the
     // reindexed tool domain).
-    auto emit_belt_brim_for_extruder = [this, &print, &layers, single_object_instance_idx](unsigned int extruder_id) -> std::string {
-        return this->emit_belt_brim_bands(print, layers, single_object_instance_idx, extruder_id);
+    auto emit_belt_brim_for_extruder = [this, &print, &layers, &layer_tools,
+                                        single_object_instance_idx](unsigned int extruder_id) -> std::string {
+        return this->emit_belt_brim_bands(print, layers, layer_tools, single_object_instance_idx, extruder_id);
+    };
+
+    // Emit the coincident bands that no InstanceVisit printed, each once: those extruder_id prints, or all of them.
+    // A visit misses the band of an object that prints nothing else with the brim filament: a lead-in slice without
+    // extrusions, a chosen brim filament, or a mixed filament split into sublayers, whose visits are kept by its slot.
+    auto emit_left_belt_brims = [&](std::optional<unsigned int> extruder_id) -> std::string {
+        std::string brims;
+        const Vec2d saved_origin = m_origin;
+        for (const LayerToPrint &ltp : layers) {
+            const PrintObject *obj = ltp.original_object;
+            if (obj == nullptr || ! obj->has_belt_brim() || ltp.object_layer == nullptr ||
+                ! has_belt_brim_band(*obj, *ltp.object_layer))
+                continue;
+            const size_t       ltp_idx = size_t(&ltp - layers.data());
+            const unsigned int brim0   = belt_brim_extruder(*obj, layer_tools);
+            if (extruder_id && *extruder_id != brim0)
+                continue;
+            const size_t       i_begin = single_object_instance_idx == size_t(-1) ? 0 : single_object_instance_idx;
+            const size_t       i_end   = std::min(obj->instances().size(),
+                                                  single_object_instance_idx == size_t(-1) ? size_t(-1) : i_begin + 1);
+            for (size_t instance_id = i_begin; instance_id < i_end; ++ instance_id) {
+                if (! belt_brim_emitted.insert({ ltp_idx, instance_id }).second)
+                    continue;
+                if (m_writer.filament() == nullptr || m_writer.filament()->id() != brim0)
+                    brims += this->set_extruder(brim0, print_z);
+                brims += generate_object_brim(print, *obj, instance_id, first_layer, brim0, ltp.object_layer);
+            }
+        }
+        this->set_origin(saved_origin);
+        return brims;
     };
 
     for (unsigned int extruder_id : layer_extruders)
@@ -8070,10 +8173,9 @@ LayerResult GCode::process_layer(
                     const PrintObject &vobj = instance_to_print.print_object;
                     if (vobj.has_belt_brim()) {
                         // Coincident belt brim: emit once, only in this object's brim-filament
-                        // pass (extruder_id and belt_brim_filament()-1 are both 0-based here),
-                        // and dedup on the LayerToPrint index (not Layer::id()) so the orphan
+                        // pass, and dedup on the LayerToPrint index (not Layer::id()) so the orphan
                         // sweep below never re-emits it.
-                        if (extruder_id == (unsigned int)(vobj.belt_brim_filament() - 1) &&
+                        if (extruder_id == belt_brim_extruder(vobj, layer_tools) &&
                             belt_brim_emitted.insert({ instance_to_print.layer_id, instance_to_print.instance_id }).second)
                             gcode += generate_object_brim(print, vobj, instance_to_print.instance_id, first_layer, extruder_id,
                                                           layer_to_print.object_layer);
@@ -8144,13 +8246,16 @@ LayerResult GCode::process_layer(
                     ExtrusionRole support_extrusion_role = instance_to_print.object_by_extruder.support_extrusion_role;
                     bool is_overridden = support_extrusion_role == erSupportMaterialInterface ? support_intf_overridden : support_overridden;
                     if (is_overridden == (print_wipe_extrusions != 0)) {
+                        const ExtrusionEntityCollection &support = printed_support(m_organic_joined_flanges,
+                            *instance_to_print.object_by_extruder.support,
+                            instance_to_print.print_object.instances()[instance_to_print.instance_id]);
                         gcode += this->extrude_support(
                             // support_extrusion_role is erSupportMaterial, erSupportTransition, erSupportMaterialInterface or erMixed for all extrusion paths.
-                            *instance_to_print.object_by_extruder.support, support_extrusion_role);
+                            support, support_extrusion_role);
 
                         // Make sure ironing is the last
                         if (support_extrusion_role == erMixed || support_extrusion_role == erSupportMaterialInterface) {
-                            gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, erIroning);
+                            gcode += this->extrude_support(support, erIroning);
                         }
                     }
 
@@ -8529,10 +8634,13 @@ LayerResult GCode::process_layer(
                         m_need_change_layer_lift_z = true;
                     }
                     ExtrusionRole support_role = instance_to_print.object_by_extruder.support_extrusion_role;
-                    gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, support_role);
+                    const ExtrusionEntityCollection &support = printed_support(m_organic_joined_flanges,
+                        *instance_to_print.object_by_extruder.support,
+                        instance_to_print.print_object.instances()[instance_to_print.instance_id]);
+                    gcode += this->extrude_support(support, support_role);
                     // Make sure ironing is the last (Orca names this role erIroning, not erSupportIroning).
                     if (support_role == erMixed || support_role == erSupportMaterialInterface)
-                        gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, erIroning);
+                        gcode += this->extrude_support(support, erIroning);
                 }
 
                 // --- Shared instance footer (mirrors Orca's main instance loop) ---
@@ -8556,41 +8664,18 @@ LayerResult GCode::process_layer(
             m_need_change_layer_lift_z = true;
         }
 
+        // In the pass of their filament: after the last one they would need a change the tool ordering does not plan.
+        if (print.has_belt_brim() && layer_tools.in_layer_extruders.empty())
+            gcode += emit_left_belt_brims(extruder_id);
     }
 
     // The codes that come after the last extrusion of the layer.
     while (m_in_layer.layer_tools != nullptr)
         gcode += this->emit_in_layer_code(false);
 
-    // Belt brim orphan sweep (Finding C).  A coincident belt_brim_by_layer band lives on
-    // an object layer, but that layer can yield no InstanceVisit above - a zero-extrusion
-    // lead-in slice with no coinciding support - so the in-visit emit never fired and the
-    // band would be dropped.  Emit any such band exactly once here, keyed the same way as
-    // the in-visit emit so already-printed bands are skipped.  These orphan layers carry
-    // no object material, so ending on the brim's position is harmless; we still save and
-    // restore m_origin, and only toolchange when the brim filament differs from the active
-    // one - a no-op on single-extruder prints, keeping their output unchanged.
-    if (print.has_belt_brim()) {
-        const Vec2d saved_origin = m_origin;
-        for (const LayerToPrint &ltp : layers) {
-            const PrintObject *obj = ltp.original_object;
-            if (obj == nullptr || ! obj->has_belt_brim() || ltp.object_layer == nullptr)
-                continue;
-            const size_t       ltp_idx = size_t(&ltp - layers.data());
-            const unsigned int brim0   = (unsigned int)(obj->belt_brim_filament() - 1);
-            const size_t       i_begin = single_object_instance_idx == size_t(-1) ? 0 : single_object_instance_idx;
-            const size_t       i_end   = single_object_instance_idx == size_t(-1) ? obj->instances().size()
-                                                                                 : single_object_instance_idx + 1;
-            for (size_t instance_id = i_begin; instance_id < i_end && instance_id < obj->instances().size(); ++ instance_id) {
-                if (! belt_brim_emitted.insert({ ltp_idx, instance_id }).second)
-                    continue;
-                if (m_writer.filament() == nullptr || m_writer.filament()->id() != brim0)
-                    gcode += this->set_extruder(brim0, print_z);
-                gcode += generate_object_brim(print, *obj, instance_id, first_layer, brim0, ltp.object_layer);
-            }
-        }
-        this->set_origin(saved_origin);
-    }
+    // Belt brim orphan sweep: the bands left by a layer that changes filaments inside its only pass.
+    if (print.has_belt_brim())
+        gcode += emit_left_belt_brims(std::nullopt);
 
     if (first_layer) {
         for (auto iter = by_extruder.begin(); iter != by_extruder.end(); ++iter) {
@@ -11710,19 +11795,12 @@ bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftTyp
 
     if (role == erSupportMaterial || role == erSupportTransition) {
         const SupportLayer* support_layer = dynamic_cast<const SupportLayer*>(m_layer);
-        //FIXME support_layer->support_islands.contains should use some search structure!
-        if (support_layer != NULL)
-            // skip retraction if this is a travel move inside a support material island
-            //FIXME not retracting over a long path may cause oozing, which in turn may result in missing material
-            // at the end of the extrusion path!
-            for (const ExPolygon& support_island : support_layer->support_islands)
-                if (support_island.contains(travel))
-                    return false;
-        //reduce the retractions in lightning infills for tree support
-        if (support_layer != NULL && support_layer->support_type==stInnerTree)
-            for (auto &area : support_layer->base_areas)
-                if (area.contains(travel))
-                    return false;
+        // Skip the retraction of a travel inside a support island, or inside the lightning infill of a tree support.
+        //FIXME not retracting over a long path may cause oozing, which in turn may result in missing material
+        // at the end of the extrusion path!
+        if (support_layer != nullptr &&
+            m_retract_when_crossing_perimeters.travel_inside_support_islands(*support_layer, travel))
+            return false;
     }
     //BBS: need retract when long moving to print perimeter to avoid dropping of material
     if (!is_perimeter(role) && m_config.reduce_infill_retraction && m_layer != nullptr &&

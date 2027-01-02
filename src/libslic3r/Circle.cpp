@@ -1,5 +1,6 @@
 #include "Circle.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cassert>
 #include <cstddef>
@@ -289,9 +290,8 @@ bool ArcSegment::try_create_arc(
     if (!Circle::try_create_circle(points, max_radius, tolerance, test_circle))
         return false;
 
-    int mid_point_index = ((points.size() - 2) / 2) + 1;
     ArcSegment test_arc;
-    if (!ArcSegment::try_create_arc(test_circle, points[0], points[mid_point_index], points[points.size() - 1], test_arc, approximate_length, path_tolerance_percent))
+    if (!ArcSegment::try_create_arc(test_circle, points, test_arc, approximate_length, tolerance, path_tolerance_percent))
         return false;
 
     if (ArcSegment::are_points_within_slice(test_arc, points))
@@ -314,9 +314,8 @@ bool ArcSegment::try_create_arc(
     if (!Circle::try_create_circle(points, max_radius, tolerance, test_circle))
         return false;
 
-    int mid_point_index = ((points.size() - 2) / 2) + 1;
     ArcSegment test_arc;
-    if (!ArcSegment::try_create_arc(test_circle, points[0].to_point(), points[mid_point_index].to_point(), points[points.size() - 1].to_point(), test_arc, approximate_length, path_tolerance_percent))
+    if (!ArcSegment::try_create_arc(test_circle, to_points(points), test_arc, approximate_length, tolerance, path_tolerance_percent))
         return false;
 
     if (ArcSegment::are_points_within_slice(test_arc, points))
@@ -329,13 +328,15 @@ bool ArcSegment::try_create_arc(
 
 bool ArcSegment::try_create_arc(
     const Circle& c,
-    const Point& start_point,
-    const Point& mid_point,
-    const Point& end_point,
+    const Points& points,
     ArcSegment& target_arc,
     double approximate_length,
+    double tolerance,
     double path_tolerance_percent)
 {
+    const Point& start_point = points.front();
+    const Point& mid_point = points[(points.size() - 2) / 2 + 1];
+    const Point& end_point = points.back();
     double polar_start_theta = c.get_polar_radians(start_point);
     double polar_mid_theta = c.get_polar_radians(mid_point);
     double polar_end_theta = c.get_polar_radians(end_point);
@@ -391,6 +392,14 @@ bool ArcSegment::try_create_arc(
         //BBS: Set the new length and flip the direction (but not the angle)!
         arc_length = test_arc_length;
         direction = direction == ArcDirection::Arc_Dir_CCW ? ArcDirection::Arc_Dir_CW : ArcDirection::Arc_Dir_CCW;
+
+        // The length may differ for another reason than a wrong direction, such as a path of about half a circle running
+        // back a little at its end. Turned round, the arc has to pass each point of the path within the tolerance too.
+        const ArcSegment turned(c.center, c.radius, start_point, end_point, direction);
+        for (const Point& point : points)
+            if (!turned.is_point_inside(point) &&
+                std::min((point - start_point).cast<double>().norm(), (point - end_point).cast<double>().norm()) > tolerance)
+                return false;
     }
 
     if (direction == ArcDirection::Arc_Dir_CW)

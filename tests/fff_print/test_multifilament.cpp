@@ -2357,6 +2357,29 @@ TEST_CASE("The prime tower follows an object switching filaments within one appl
     }
 }
 
+// Start G-code heats, primes and checks only the tools is_extruder_used names, so the list has to hold the filaments of
+// all the objects also where these print one after the other, but not one that is assigned and prints nothing.
+TEST_CASE("Start G-code is told every filament the objects print with", "[MultiFilament][Regression]")
+{
+    const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(sequence);
+    // The supports have filament 4, but the cubes need none.
+    const DynamicPrintConfig config = multifilament_config(4, {
+        { "print_sequence",             sequence },
+        { "enable_prime_tower",         0 },
+        { "enable_support",             1 },
+        { "support_filament",           4 },
+        { "support_interface_filament", 4 },
+        { "machine_start_gcode",
+          ";USED:{is_extruder_used[0]},{is_extruder_used[1]},{is_extruder_used[2]},{is_extruder_used[3]}\n" },
+    });
+
+    const std::string gcode = slice_with_object_overrides({ cube(10), cube(10), cube(10) }, config,
+        { { { "extruder", 1 } }, { { "extruder", 2 } }, { { "extruder", 3 } } });
+
+    CHECK_THAT(gcode, Catch::Matchers::ContainsSubstring(";USED:true,true,true,false\n"));
+}
+
 TEST_CASE("The prime tower follows the number of printable copies in a sequential print", "[MultiFilament][Regression]")
 {
     auto config = multifilament_config(2, {

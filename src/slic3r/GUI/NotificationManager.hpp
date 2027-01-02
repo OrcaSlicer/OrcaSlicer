@@ -274,6 +274,9 @@ public:
     void push_slicing_error_notification(const std::string &text, std::vector<ModelObject const *> objs);
 	// Creates Slicing Warning notification with a custom text and no fade out.
     void push_slicing_warning_notification(const std::string &text, bool gray, ModelObject const *obj, ObjectID oid, int warning_step, int warning_msg_id, NotificationLevel level = NotificationLevel::WarningNotificationLevel);
+    void close_slicing_warning_notification(ObjectID oid, int warning_msg_id);
+    // Whether a slicing warning about the object with this id is still open: not closed by the user or by the plater.
+    bool has_slicing_warning_notification(ObjectID oid, int warning_msg_id) const;
 	// marks slicing errors as gray
 	void set_all_slicing_errors_gray(bool g);
 	// marks slicing warings as gray

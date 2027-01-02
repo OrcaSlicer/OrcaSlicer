@@ -134,12 +134,11 @@ public:
 private:
     static bool try_create_arc(
         const Circle& c,
-        const Point& start_point,
-        const Point& mid_point,
-        const Point& end_point,
+        const Points& points,
         ArcSegment& target_arc,
         double approximate_length,
-        double path_tolerance_percent = DEFAULT_ARC_LENGTH_PERCENT_TOLERANCE);
+        double tolerance,
+        double path_tolerance_percent);
 };
 
 }

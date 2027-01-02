@@ -56,6 +56,7 @@
 #include "BoundingBox.hpp"
 #include "Polyline.hpp"
 #include "BeltBrim.hpp"
+#include "Support/OrganicToolpaths.hpp"
 
 namespace Slic3r { class ExtrusionEntityCollection; }
 
@@ -539,6 +540,7 @@ protected:
     std::string emit_belt_brim_bands(
         const Print                     &print,
         const std::vector<LayerToPrint> &layers,
+        const LayerTools                &layer_tools,
         const size_t                     single_object_instance_idx,
         const unsigned int               extruder_id);
 
@@ -892,6 +894,7 @@ protected:
     // Current layer processed. In sequential printing mode, only a single copy will be printed.
     // In non-sequential mode, all its copies will be printed.
     const Layer*                        m_layer;
+    OrganicJoinedFlanges                m_organic_joined_flanges;
     // m_layer is an object layer and it is being printed over raft surface.
     bool                                m_object_layer_over_raft;
     //double                              m_volumetric_speed;

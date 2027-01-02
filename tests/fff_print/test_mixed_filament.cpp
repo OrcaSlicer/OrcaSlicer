@@ -5,6 +5,7 @@
 #include <string>
 #include <cstddef>
 #include "libslic3r/Model.hpp"
+#include <set>
 #include <vector>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -32,6 +33,7 @@
 
 using namespace Slic3r;
 using namespace Slic3r::Test;
+using Catch::Matchers::WithinRel;
 
 namespace {
 
@@ -326,6 +328,234 @@ TEST_CASE("By-object G-code lists a mixed slot's components in the filament head
     // never the virtual slot 3.
     CHECK(gc.find("; filament: 1,2\n") != std::string::npos);
     CHECK(gc.find("; filament: 3") == std::string::npos);
+}
+
+TEST_CASE("By-object prints change to the filament each part needs beside a mixed one", "[MixedFilament][Regression]")
+{
+    // The walls take filaments 1 and 2 in turn, layer by layer, and the infill always filament 2, which gets half the
+    // plastic of filament 1. So the infill of every other layer needs a filament change after the walls.
+    DynamicPrintConfig config = mixed_config(false, "0.5,0.5");
+    config.set_deserialize_strict({
+        {"print_sequence",            "by object"},
+        {"sparse_infill_filament_id", "2"},
+        {"sparse_infill_density",     "20%"},
+        // The first layer has the flow of the others.
+        {"layer_height",               "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"initial_layer_line_width",   "0"},
+        // Each filament reads its own column of the values below.
+        {"filament_self_index",       "1,2,3"},
+        {"filament_extruder_variant", "Direct Drive Standard;Direct Drive Standard;Direct Drive Standard"},
+        {"filament_flow_ratio",       "1,0.5,1"},
+    });
+
+    Print print;
+    Model model;
+    // The objects are on the mixed slot too, so that filament 1 is not assigned.
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "3"}}, {{"extruder", "3"}}};
+    init_print({make_cube(10., 10., 4.), make_cube(10., 10., 4.)}, print, model, config, &overrides);
+    GCodeProcessorResult result;
+    Slic3r::Test::gcode(print, &result);
+
+    size_t             infill_moves = 0;
+    size_t             infill_with_other_filament = 0;
+    std::vector<float> wall_flow(3, 0.f);
+    for (const GCodeProcessorResult::MoveVertex &move : result.moves) {
+        if (move.type != EMoveType::Extrude)
+            continue;
+        if (move.extrusion_role == erInternalInfill) {
+            ++infill_moves;
+            infill_with_other_filament += move.extruder_id != 1;
+        } else if (move.extrusion_role == erExternalPerimeter) {
+            REQUIRE(move.extruder_id < wall_flow.size());
+            wall_flow[move.extruder_id] = std::max(wall_flow[move.extruder_id], move.mm3_per_mm);
+        }
+    }
+    REQUIRE(infill_moves > 0);
+    CHECK(infill_with_other_filament == 0);
+    REQUIRE(wall_flow[0] > 0.f);
+    REQUIRE(wall_flow[1] > 0.f);
+    CHECK_THAT(wall_flow[1] / wall_flow[0], WithinRel(0.5f, 0.02f));
+}
+
+TEST_CASE("First layer temperatures go to a mixed filament's components", "[MixedFilament][Regression]")
+{
+    const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(sequence);
+    DynamicPrintConfig config = mixed_config(false);
+    config.set_deserialize_strict({
+        {"print_sequence",                   sequence},
+        {"gcode_flavor",                     "marlin"},
+        {"single_extruder_multi_material",   "0"},
+        {"machine_start_gcode",              ""},
+        // Each filament reads its own column of the values below.
+        {"filament_self_index",              "1,2,3"},
+        {"filament_extruder_variant",        "Direct Drive Standard;Direct Drive Standard;Direct Drive Standard"},
+        {"layer_height",                     "0.2"},
+        {"initial_layer_print_height",       "0.2"},
+        {"nozzle_temperature_initial_layer", "211,212,213"},
+        {"nozzle_temperature",               "201,202,203"},
+    });
+
+    Print print;
+    Model model;
+    // The objects are on the mixed slot too, so that no other filament is assigned.
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "3"}}, {{"extruder", "3"}}};
+    init_print({make_cube(10., 10., 2.), make_cube(10., 10., 2.)}, print, model, config, &overrides);
+    const std::string gc = Slic3r::Test::gcode(print);
+
+    CHECK(gc.find("M104 S211 T0") != std::string::npos);
+    CHECK(gc.find("M104 S212 T1") != std::string::npos);
+    // The slot of the mixed filament is no tool.
+    CHECK(gc.find(" T2 ") == std::string::npos);
+}
+
+TEST_CASE("An assigned filament that prints nothing leaves the others their first layer temperature", "[MixedFilament][Regression]")
+{
+    // The supports have filament 2, but the cube needs none.
+    const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(sequence);
+    DynamicPrintConfig config = multifilament_config(2, {
+        {"print_sequence",                   sequence},
+        {"gcode_flavor",                     "marlin"},
+        {"single_extruder_multi_material",   "0"},
+        {"machine_start_gcode",              ""},
+        {"enable_support",                   "1"},
+        {"support_filament",                 "2"},
+        {"support_interface_filament",       "2"},
+        {"filament_self_index",              "1,2"},
+        {"filament_extruder_variant",        "Direct Drive Standard;Direct Drive Standard"},
+        {"nozzle_temperature_initial_layer", "211,212"},
+    });
+
+    Print print;
+    Model model;
+    init_print({make_cube(10., 10., 2.)}, print, model, config);
+    const std::string gc = Slic3r::Test::gcode(print);
+
+    CHECK(gc.find("M104 S211") != std::string::npos);
+    // By object the G-code writer knows every assigned filament and names the tool. By layer it knows only filament 1,
+    // so the command would name none and set the nozzle of filament 1.
+    if (sequence == "by object")
+        CHECK(gc.find("M104 S212 T1") != std::string::npos);
+    else
+        CHECK(gc.find("M104 S212") == std::string::npos);
+}
+
+TEST_CASE("By-layer prints heat only the component of a mixed filament that prints", "[MixedFilament][Regression]")
+{
+    // The only layer takes filament 1 of the mix. Without a tool in the command filament 2 would set the same nozzle.
+    DynamicPrintConfig config = mixed_config(false, "0.5,0.5");
+    config.set_deserialize_strict({
+        {"print_sequence",                   "by layer"},
+        {"gcode_flavor",                     "marlin"},
+        {"single_extruder_multi_material",   "0"},
+        {"machine_start_gcode",              ""},
+        {"layer_height",                     "0.2"},
+        {"initial_layer_print_height",       "0.2"},
+        {"filament_self_index",              "1,2,3"},
+        {"filament_extruder_variant",        "Direct Drive Standard;Direct Drive Standard;Direct Drive Standard"},
+        {"nozzle_temperature_initial_layer", "211,212,213"},
+    });
+
+    Print print;
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "3"}}};
+    init_print({make_cube(10., 10., 0.2)}, print, model, config, &overrides);
+    const std::string gc = Slic3r::Test::gcode(print);
+
+    CHECK(gc.find("M104 S211") != std::string::npos);
+    CHECK(gc.find("M104 S212") == std::string::npos);
+    CHECK(gc.find("M104 S213") == std::string::npos);
+}
+
+TEST_CASE("A prime tower filament of its own prints beside one mixed filament", "[MixedFilament][WipeTower][Regression]")
+{
+    // The object prints only with the mixed slot 4 of filaments 1 and 3, the tower has filament 2.
+    const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(sequence);
+    DynamicPrintConfig config = multifilament_config(4);
+    config.set_deserialize_strict({
+        {"print_sequence",                  sequence},
+        {"filament_is_mixed",               "0,0,0,1"},
+        {"filament_mixed_components",       ";;;1,3"},
+        {"filament_mixed_sublayer_ratios",  ";;;0.5,0.5"},
+        {"filament_mixed_gradient",         "0,0,0,0"},
+        {"filament_mixed_gradient_range",   ";;;"},
+        {"filament_mixed_gradient_curve",   ";;;"},
+        {"filament_mixed_gradient_per_part","0,0,0,0"},
+        {"enable_mixed_color_sublayer",     "0"},
+        {"outer_wall_filament_id",          "4"},
+        {"inner_wall_filament_id",          "4"},
+        {"sparse_infill_filament_id",       "4"},
+        {"internal_solid_filament_id",      "4"},
+        {"top_surface_filament_id",         "4"},
+        {"bottom_surface_filament_id",      "4"},
+        {"enable_prime_tower",              "1"},
+        {"wipe_tower_filament",             "2"},
+        {"layer_height",                    "0.2"},
+        {"initial_layer_print_height",      "0.2"},
+        {"prime_tower_width",               "35"},
+        {"wipe_tower_x",                    "50"}, // inside the 200x200 test bed
+        {"wipe_tower_y",                    "50"},
+    });
+
+    Print print;
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "4"}}};
+    init_print({make_cube(10., 10., 2.)}, print, model, config, &overrides);
+    GCodeProcessorResult result;
+    Slic3r::Test::gcode(print, &result);
+
+    std::set<int> wall_filaments;
+    std::set<int> tower_filaments;
+    for (const GCodeProcessorResult::MoveVertex &move : result.moves)
+        if (move.type == EMoveType::Extrude) {
+            if (move.extrusion_role == erExternalPerimeter)
+                wall_filaments.insert(move.extruder_id);
+            else if (move.extrusion_role == erWipeTower)
+                tower_filaments.insert(move.extruder_id);
+        }
+    CHECK(wall_filaments == std::set<int>{0, 2});
+    CHECK(tower_filaments.count(1) == 1);
+}
+
+TEST_CASE("A mixed filament that lost a component prints as its own slot", "[MixedFilament][Regression]")
+{
+    // Deleting a filament leaves a 0 for it in the mix. The outer walls of the first cube are on such a slot, all else
+    // is on filament 1.
+    const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(sequence);
+    DynamicPrintConfig config = mixed_config(false);
+    config.set_deserialize_strict({
+        {"print_sequence",             sequence},
+        {"filament_mixed_components",  ";;1,0"},
+        {"wall_loops",                 "2"},
+        {"inner_wall_filament_id",     "1"},
+        {"sparse_infill_filament_id",  "1"},
+        {"internal_solid_filament_id", "1"},
+        {"top_surface_filament_id",    "1"},
+        {"bottom_surface_filament_id", "1"},
+    });
+
+    Print print;
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{}, {{"outer_wall_filament_id", "1"}}};
+    init_print({make_cube(10., 10., 2.), make_cube(10., 10., 2.)}, print, model, config, &overrides);
+    GCodeProcessorResult result;
+    Slic3r::Test::gcode(print, &result);
+
+    std::set<int> outer_wall_filaments;
+    std::set<int> inner_wall_filaments;
+    for (const GCodeProcessorResult::MoveVertex &move : result.moves)
+        if (move.type == EMoveType::Extrude) {
+            if (move.extrusion_role == erExternalPerimeter)
+                outer_wall_filaments.insert(move.extruder_id);
+            else if (move.extrusion_role == erPerimeter)
+                inner_wall_filaments.insert(move.extruder_id);
+        }
+    CHECK(outer_wall_filaments == std::set<int>{0, 2});
+    CHECK(inner_wall_filaments == std::set<int>{0});
 }
 
 TEST_CASE("Print::validate rejects a mixed filament as the wipe tower filament", "[MixedFilament]")

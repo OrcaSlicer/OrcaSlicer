@@ -659,7 +659,7 @@ void Layer::export_region_fill_surfaces_to_svg(const char *path) const
 }
 
 //BBS: method to simplify support path
-void Layer::simplify_support_entity_collection(ExtrusionEntityCollection* entity_collection)
+void Layer::simplify_support_entity_collection(ExtrusionEntityCollection* entity_collection) const
 {
     for (size_t i = 0; i < entity_collection->entities.size(); i++) {
         if (ExtrusionEntityCollection* collection = dynamic_cast<ExtrusionEntityCollection*>(entity_collection->entities[i]))
@@ -675,7 +675,7 @@ void Layer::simplify_support_entity_collection(ExtrusionEntityCollection* entity
     }
 }
 //BBS: method to simplify support path
-void Layer::simplify_support_path(ExtrusionPath * path)
+void Layer::simplify_support_path(ExtrusionPath * path) const
 {
     const auto &print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;
@@ -690,7 +690,7 @@ void Layer::simplify_support_path(ExtrusionPath * path)
     }
 }
 //BBS: method to simplify support path
-void Layer::simplify_support_multi_path(ExtrusionMultiPath* multipath)
+void Layer::simplify_support_multi_path(ExtrusionMultiPath* multipath) const
 {
     const auto &print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;
@@ -707,7 +707,7 @@ void Layer::simplify_support_multi_path(ExtrusionMultiPath* multipath)
     }
 }
 //BBS: method to simplify support path
-void Layer::simplify_support_loop(ExtrusionLoop* loop)
+void Layer::simplify_support_loop(ExtrusionLoop* loop) const
 {
     const auto &print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;

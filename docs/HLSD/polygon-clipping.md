@@ -31,14 +31,20 @@ as for predictable geometry.
 
 `deps_src/clipper2` builds the static target `Clipper2` from version 3.0.0 of
 [PolyClipping/Clipper2](https://github.com/PolyClipping/Clipper2). It carries
-three changes to the upstream sources, marked with `Orca:` comments, that must be
-carried over when Clipper2 is updated.
+changes to the upstream sources, marked with `Orca:` comments, that must be
+carried over when Clipper2 is updated. The last five are there for speed only: with
+and without them, every result is the same point by point.
 
 | Change | File | Why |
 | --- | --- | --- |
 | Concave joins at the edge crossing | `clipper.offset.cpp` | For closed paths, a concave corner is joined at the crossing of the two offset edges when that point lies within half of both adjacent edges. The upstream 3-point loop makes inward offsets of dense curves very slow to union. Upstream's `NonNegativeInput` only covers growing with round joins. |
 | Rounded arc steps | `clipper.offset.cpp` | Round joins use the rounded number of steps, not the ceiling, which keeps the vertex count of round offsets that the rest of the code is tuned for. |
 | Stray hole query | `clipper.offset.h` | `ClipperOffset::HasStrayPaths()` tells whether the last `Execute()` dropped a hole that had no vertex inside an outer contour, so that `ClipperUtils` can offset such paths one by one. |
+| Scan line list | `clipper.engine.*` | While the sweep walks its active edges, it keeps the scan lines as a sorted list, which is cheaper than a heap at the usual length, with the height of the next local minimum beside it. `CheckJoinRight()` makes the cheaper of its tests first. |
+| Tracked meetings | `clipper.engine.*` | Upstream walks all active edges at every scan line. From 32 active edges on, the sweep keeps for each pair of neighbours the next scan line at which their order may break, and looks only at the edges that start, end or may cross there. Where that is more than about one edge in eight, tracking costs more than it saves, and the sweep walks the edges for a while. While it tracks, `curr_x` is current only for horizontals and near a crossing: read positions through `CurrX()`, and call `MarkChanged()` on every change of the active edge list. |
+| Edge runs | `clipper.engine.*` | Whether a loop that rounding twisted off a ring is a region is told by the edges near it and those to its right at its height, found through the bounds of runs of up to 32 edges, not by going over all edges of the input and the output. |
+| Holes of an offset | `clipper.offset.cpp` | A hole is first tested against the outer contour added just before it. A contour of 64 or more vertices gets an index of its edges only after 64 look-ups. |
+| Scalable allocator | `clipper.core.h`, `clipper.engine.*` | Paths and the lists and objects of the sweep come from TBB's scalable allocator, like the points of libslic3r. Slicing clips on all threads at once, mostly small operands, and with the standard allocator the threads wait for each other. It costs some peak memory. |
 
 `clipper2_z.cpp` and `clipper2_z.hpp` are Orca's own. They compile the library
 a second time with `USINGZ`, its namespace renamed to `Clipper2Lib_Z` by a

@@ -422,24 +422,30 @@ private:
 	}
 };
 
-// Locates points in a set of polygons. A large polygon gets an edge index on its first use, since
-// many small paths may be tested against it.
+// Locates points in a set of polygons. A large polygon gets an edge index, since many small paths may be
+// tested against it. Orca: only once it has been asked about often enough to pay for it.
 class PolygonLocator
 {
 public:
-	explicit PolygonLocator(size_t count) : indexes_(count) {}
+	explicit PolygonLocator(size_t count) : entries_(count) {}
 
 	PointInPolygonResult Locate(const Point64& pt, const Path64& polygon, size_t polygon_idx)
 	{
-		if (polygon.size() < 64) return PointInPolygon(pt, polygon);
+		Entry& entry = entries_[polygon_idx];
 
-		if (!indexes_[polygon_idx]) indexes_[polygon_idx] = std::make_unique<PolygonIndex>(polygon);
+		if (!entry.index && (polygon.size() < min_indexed_size || ++entry.asked <= max_plain_lookups))
+			return PointInPolygon(pt, polygon);
 
-		return indexes_[polygon_idx]->Locate(pt);
+		if (!entry.index) entry.index = std::make_unique<PolygonIndex>(polygon);
+
+		return entry.index->Locate(pt);
 	}
 
 private:
-	std::vector<std::unique_ptr<PolygonIndex>> indexes_;
+	static constexpr size_t min_indexed_size = 64;
+	static constexpr size_t max_plain_lookups = 64;
+	struct Entry { size_t asked = 0; std::unique_ptr<PolygonIndex> index; };
+	std::vector<Entry> entries_;
 };
 
 //------------------------------------------------------------------------------
@@ -1202,6 +1208,8 @@ void ClipperOffset::SetGroupOrientations()
 
 	PolygonLocator locator(paths.size());
 	std::vector<size_t> enclosers;
+	// Orca: holes of an offset. The last outer so far, or a hole until the first outer.
+	size_t last_outer = order.front();
 
 	auto locate_in = [&](size_t i) {
 		return [&, i](const Point64& pt) { return locator.Locate(pt, path_of(i), i); };
@@ -1213,6 +1221,8 @@ void ClipperOffset::SetGroupOrientations()
 		Group& g = groups_[group_idx];
 		const Path64& path = path_of(k);
 		const Rect64& path_bounds = bounds[k];
+
+		if (is_outer(k)) last_outer = k;  // Orca: holes of an offset
 
 		if (paths[k].path_idx == g.outer_idx)
 		{
@@ -1261,13 +1271,20 @@ void ClipperOffset::SetGroupOrientations()
 		if (is_outer(k)) continue;
 
 		// a hole with a vertex inside an outer counts as enclosed, so one poking out still cuts it
+		auto is_in = [&](size_t i) {
+			return paths[i].size >= paths[k].size && bounds[i].Intersects(path_bounds) &&
+				HasVertexInside(path, locate_in(i));
+		};
+		// Orca: the outer of a hole usually comes just before it and its other holes
 		const size_t own_outer = outer_refs[group_idx];
-		bool is_enclosed = is_outer(own_outer) && HasVertexInside(path, locate_in(own_outer));
+		bool is_enclosed = is_outer(last_outer) && is_in(last_outer);
+
+		if (!is_enclosed && own_outer != last_outer) is_enclosed = is_outer(own_outer) && is_in(own_outer);
 
 		if (!is_enclosed)
 		{
 			get_tree().Query([&](const Rect64& r) { return !is_enclosed && r.Intersects(path_bounds); }, [&](size_t i) {
-				if (paths[i].size >= paths[k].size) is_enclosed = HasVertexInside(path, locate_in(i));
+				if (i != last_outer && i != own_outer) is_enclosed = is_in(i);
 			}, true);
 		}
 

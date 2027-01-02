@@ -6,7 +6,9 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Support/OrganicToolpaths.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -225,6 +227,14 @@ ObjectExtrusions getAllLayersExtrusionPathsFromObject(PrintObject *obj)
     for (auto supportLayerPtr : obj->support_layers()) {
         oe.support.push_back(getExtrusionPathsFromSupportLayer(supportLayerPtr));
     }
+    if (support_layer_on_bed(*obj) != nullptr) {
+        // Printed by object, an Organic support does not give way to one of another style printed after it, and the
+        // order is not known here.
+        if (is_tree_organic(obj->config().support_type, obj->config().support_style))
+            oe.support.front().on_bed = BedSupport::Organic;
+        else if (obj->print()->config().print_sequence != PrintSequence::ByObject)
+            oe.support.front().on_bed = BedSupport::OtherStyle;
+    }
 
     return oe;
 }
@@ -345,6 +355,9 @@ ConflictComputeOpt ConflictChecker::line_intersect(const LineWithID &l1, const L
     constexpr double SUPPORT_THRESHOLD = 100;  // this large almost disables conflict check of supports
     constexpr double OTHER_THRESHOLD   = 0.01;
     if (l1._id == l2._id) { return {}; } // return true if lines are from same object
+    // The lines are read as each object made them: the export leaves no place printed twice between these.
+    if (l1._on_bed != BedSupport::No && l2._on_bed != BedSupport::No &&
+        (l1._on_bed == BedSupport::Organic || l2._on_bed == BedSupport::Organic)) { return {}; }
     double overlap_length = 0.;
     bool   overlap  = l1._line.overlap(l2._line, overlap_length);
     if (overlap && overlap_length > scaled(OTHER_THRESHOLD)) return std::make_optional<ConflictComputeResult>(l1._id, l2._id);

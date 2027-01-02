@@ -6,6 +6,9 @@
 # --strict it also fails the run with CLI_SLICING_ERROR. --strict with --no-check is rejected up
 # front, because --no-check skips that check.
 #
+# A Precise Seam modifier that reaches no wall is found only while the G-code is written. Each plate
+# answers for its own warnings also then.
+#
 # A preset value the config parser cannot accept is replaced with the option's default and
 # reported as a "config_value_substituted" warning. --strict does not escalate that one.
 #
@@ -74,6 +77,51 @@ write_stl(sys.argv[1], "capital", (*box(16, 16, 0, 24, 24, 13), *box(0, 0, 12, 4
 write_stl(sys.argv[2], "cube", box(10, 10, 0, 30, 30, 20))
 EOF
 
+# Two projects of two plates with a cube on each. The cube on the first plate of one and on the last
+# plate of the other has a seam modifier in the middle, which reaches no wall.
+"$PY" - "$WORK/seam_first.3mf" 0 "$WORK/seam_last.3mf" 1 <<'EOF'
+import sys, zipfile
+
+def mesh(object_id, low, high):
+    v = [(x, y, z) for z in (low, high) for y in (low, high) for x in (low, high)]
+    t = [(0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4),
+         (2, 6, 7), (2, 7, 3), (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5)]
+    return '<object id="%d" type="model"><mesh><vertices>%s</vertices><triangles>%s</triangles></mesh></object>' % (
+        object_id, "".join('<vertex x="%d" y="%d" z="%d"/>' % p for p in v),
+        "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % f for f in t))
+
+def write_project(path, seam_plate):
+    objects = mesh(1, 0, 20) + mesh(2, 8, 12)
+    items = config = plates = ""
+    for plate in (0, 1):
+        object_id = 3 + plate
+        parts = [(1, "normal_part")] + ([(2, "precise_seam_enforced")] if plate == seam_plate else [])
+        objects += '<object id="%d" type="model"><components>%s</components></object>' % (
+            object_id, "".join('<component objectid="%d"/>' % part for part, _ in parts))
+        # The plates of a 200 mm bed lie 240 mm apart.
+        items += '<item objectid="%d" transform="1 0 0 0 1 0 0 0 1 %d 90 0"/>' % (object_id, 90 + 240 * plate)
+        config += '<object id="%d"><metadata key="name" value="cube %d"/>%s</object>' % (object_id, plate + 1,
+            "".join('<part id="%d" subtype="%s"><metadata key="name" value="%s"/></part>' % (part, kind, kind) for part, kind in parts))
+        plates += ('<plate><metadata key="plater_id" value="%d"/><model_instance><metadata key="object_id" value="%d"/>'
+                   '<metadata key="instance_id" value="0"/></model_instance></plate>' % (plate + 1, object_id))
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+            '</Relationships>')
+        z.writestr("3D/3dmodel.model", '<?xml version="1.0" encoding="UTF-8"?>'
+            '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+            '<metadata name="Application">OrcaSlicer-2.3.0</metadata><resources>%s</resources><build>%s</build></model>' % (objects, items))
+        z.writestr("Metadata/model_settings.config", '<?xml version="1.0" encoding="UTF-8"?><config>%s%s</config>' % (config, plates))
+
+write_project(sys.argv[1], int(sys.argv[2]))
+write_project(sys.argv[3], int(sys.argv[4]))
+EOF
+
 # The same process, with an ironing_type the enum does not define. The parser cannot accept
 # it and falls back to the option's default, "no ironing".
 cat > "$WORK/process_bad_enum.json" <<'EOF'
@@ -116,6 +164,24 @@ expect_gcode() {
     else
         [ "$2" = no ] || fail "$1: no G-code was exported"
     fi
+}
+
+# expect_plates <tag> <plates with G-code>
+expect_plates() {
+    local got; got="$(cd "$WORK/$1" && echo plate_*.gcode)"
+    [ "$got" = "$2" ] || fail "$1: exported $got, want $2"
+}
+
+# expect_warning_plate <tag> <plate>: every warning is of that plate, and there is one.
+expect_warning_plate() {
+    "$PY" - "$WORK/$1/result.json" "$2" <<'EOF' || fail "$1: result.json"
+import json, sys
+
+with open(sys.argv[1]) as f:
+    plates = [w.get("plate_id") for w in json.load(f)["warnings"]]
+if not plates or set(plates) != {int(sys.argv[2])}:
+    sys.exit("warnings of the plates %r, want plate %s only" % (plates, sys.argv[2]))
+EOF
 }
 
 # expect_result <tag> <return_code> <strict_mode true|false> <non-critical warning: some|none>
@@ -191,6 +257,26 @@ expect_result conflict $CLI_INVALID_PARAMS true none
 expect_gcode conflict no
 grep -q -- "--strict cannot be combined with --no-check" "$WORK/conflict/log" \
     || fail "conflict: error message missing"
+
+echo "== a warning raised while the G-code is written counts for its own plate"
+MODEL="$WORK/seam_first.3mf"
+run seam_plain
+run seam_first --strict
+MODEL="$WORK/seam_last.3mf"
+run seam_last --strict
+MODEL="$WORK/capital.stl"
+expect_status seam_plain $CLI_SUCCESS
+expect_result seam_plain $CLI_SUCCESS false some
+expect_warning_plate seam_plain 1
+expect_plates seam_plain "plate_1.gcode plate_2.gcode"
+expect_status seam_first $CLI_SLICING_ERROR
+expect_result seam_first $CLI_SLICING_ERROR true some
+expect_warning_plate seam_first 1
+expect_plates seam_first "plate_1.gcode"
+expect_status seam_last $CLI_SLICING_ERROR
+expect_result seam_last $CLI_SLICING_ERROR true some
+expect_warning_plate seam_last 2
+expect_plates seam_last "plate_1.gcode plate_2.gcode"
 
 echo "== a value the parser cannot accept is reported, and --strict does not escalate it"
 PROCESS="$WORK/process_bad_enum.json"

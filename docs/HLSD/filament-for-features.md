@@ -99,7 +99,12 @@ object, so the brim cannot rely on an object visit in its pass.
 
 **Belt printers.** They never print the plate brim. Belt brim bands print with
 `PrintObject::belt_brim_filament()`: the chosen brim filament, or the lowest
-outer wall filament of the object.
+outer wall filament of the object. For a mixed filament it is the component
+that prints on the layer, or the last one to print where the layer is split into
+sublayers, so that no lower sublayer prints beside a brim line of full height. A
+band that no visit of its object prints goes down at the end of that filament's
+pass, which needs no filament change beyond those the tool ordering plans. A
+layer that changes filaments inside has a single pass, and prints it last.
 
 **Invalidation.** On a flat bed the brim filament affects only the brim, the
 tool ordering and the export, so changing it reruns those steps and keeps the
@@ -115,8 +120,8 @@ the same rules: a feature filament counts only while its feature prints, such
 as walls or a brim for the wall filaments, support for the support filaments,
 and a brim for the brim filament.
 
-- `Print::extruders()`: the G-code writer's filament list for by-object export,
-  and validation.
+- `Print::extruders()`: validation and, with mixed slots expanded, the G-code
+  writer's filament list for by-object export.
 - `PrintObject::printing_extruders()`: bed exclusion collisions and automatic
   filament grouping.
 - `PartPlate::get_extruders()` and `get_extruders_under_cli()`: the plate's
@@ -126,8 +131,9 @@ and a brim for the brim filament.
   slots a published project uses.
 
 A filament missing from these lists can still be printed by the tool ordering
-but is unknown to the consumer; in by-object export that means the writer has
-no extruder for it.
+but is unknown to the consumer. By-object export therefore adds the filaments of
+the tool orderings to the writer's list (see
+[filament-slots.md](filament-slots.md)).
 
 ## Filament count changes
 

@@ -427,38 +427,21 @@ void c2_offset_setup(C2::ClipperOffset &co, float delta, JoinType joinType, doub
     }
 }
 
-// A single group offsets like Clipper1's path by path offset only if every CW path is a hole of a CCW path.
-// Clipper2 orients a group by its largest path, so that one has to be CCW.
-bool c2_offset_as_group(const C2::Paths64 &paths, const std::vector<double> &areas)
-{
-    const auto largest = std::max_element(areas.begin(), areas.end(), [](double a, double b) { return std::abs(a) < std::abs(b); });
-    if (largest != areas.end() && *largest < 0.)
-        return false;
-    std::vector<C2::Rect64> contours;
-    for (size_t i = 0; i < paths.size(); ++ i)
-        if (areas[i] > 0.)
-            contours.emplace_back(C2::GetBounds(paths[i]));
-    for (size_t i = 0; i < paths.size(); ++ i)
-        if (areas[i] < 0.) {
-            const C2::Rect64 hole = C2::GetBounds(paths[i]);
-            if (std::none_of(contours.begin(), contours.end(), [&hole](const C2::Rect64 &r) {
-                    return r.left < hole.left && r.right > hole.right && r.top < hole.top && r.bottom > hole.bottom;
-                }))
-                return false;
-        }
-    return true;
-}
-
 template<class TOut>
 void c2_offset_closed_paths(C2::Paths64 &&paths, float delta, JoinType joinType, double miterLimit, TOut &out)
 {
     std::vector<double> areas;
+    BoundingBoxes       boxes;
     areas.reserve(paths.size());
-    for (const C2::Path64 &path : paths)
+    boxes.reserve(paths.size());
+    for (const C2::Path64 &path : paths) {
         areas.emplace_back(C2::Area(path));
+        const C2::Rect64 box = C2::GetBounds(path);
+        boxes.emplace_back(Point(box.left, box.top), Point(box.right, box.bottom));
+    }
     C2::ClipperOffset co;
     c2_offset_setup(co, delta, joinType, miterLimit);
-    if (c2_offset_as_group(paths, areas)) {
+    if (offset_as_group(areas, boxes)) {
         // Clipper2 would grow degenerate paths even for a negative offset.
         if (delta < 0. && std::all_of(areas.begin(), areas.end(), [](double a) { return a == 0.; }))
             return;
@@ -589,6 +572,28 @@ C2::Paths64 c2_clip_paths(PathsProvider &&clip, ApplySafetyOffset do_safety_offs
 
 } // namespace
 
+// A single group offsets like Clipper1's path by path offset only if every CW path is a hole of a CCW path.
+// Clipper2 orients a group by its largest path, so that one has to be CCW.
+bool offset_as_group(const std::vector<double> &areas, const BoundingBoxes &boxes)
+{
+    assert(areas.size() == boxes.size());
+    const auto largest = std::max_element(areas.begin(), areas.end(), [](double a, double b) { return std::abs(a) < std::abs(b); });
+    if (largest != areas.end() && *largest < 0.)
+        return false;
+    std::vector<const BoundingBox*> contours;
+    for (size_t i = 0; i < areas.size(); ++ i)
+        if (areas[i] > 0.)
+            contours.emplace_back(&boxes[i]);
+    for (size_t i = 0; i < areas.size(); ++ i)
+        if (const BoundingBox &hole = boxes[i];
+            areas[i] < 0. && std::none_of(contours.begin(), contours.end(), [&hole](const BoundingBox *contour) {
+                return contour->min.x() < hole.min.x() && contour->max.x() > hole.max.x() &&
+                    contour->min.y() < hole.min.y() && contour->max.y() > hole.max.y();
+            }))
+            return false;
+    return true;
+}
+
 Slic3r::Polygons offset(const Slic3r::Polygon &polygon, const float delta, JoinType joinType, double miterLimit)
 {
     C2::Paths64 paths;
@@ -612,6 +617,13 @@ Slic3r::Polygons offset(const Slic3r::Polygons &polygons, const float delta, Joi
     C2::Paths64 out;
     c2_offset_closed(ClipperUtils::PolygonsProvider(polygons), delta, joinType, miterLimit, out);
     return c2_to_polygons(out);
+}
+Slic3r::Polygons offset_input(const Slic3r::Polygons &polygons, const float delta)
+{
+    C2::Paths64 paths;
+    for (const Polygon &polygon : polygons)
+        append_offset_path(paths, polygon.points, std::abs(delta * ClipperOffsetShortestEdgeFactor), C2::EndType::Polygon);
+    return c2_to_polygons(paths);
 }
 Slic3r::ExPolygons offset_ex(const Slic3r::Polygons &polygons, const float delta, JoinType joinType, double miterLimit)
 {

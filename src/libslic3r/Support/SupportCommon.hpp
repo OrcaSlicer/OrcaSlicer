@@ -3,6 +3,8 @@
 
 #include "../BoundingBox.hpp"
 #include "../Polygon.hpp"
+#include "../ExPolygon.hpp"
+#include "../Polyline.hpp"
 #include "../Print.hpp"
 #include "../libslic3r.h"
 #include "libslic3r/PrintConfig.hpp"
@@ -11,6 +13,7 @@
 #include "SupportParameters.hpp"
 #include "../Point.hpp"
 #include "../libslic3r.h"
+#include <cstddef>
 #include <utility>
 #include <algorithm>
 #include <cstddef>
@@ -38,7 +41,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
     // Input / output, will be merged with output
     SupportGeneratorLayersPtr         &top_interface_layers,
     SupportGeneratorLayersPtr         &top_base_interface_layers,
-    // Input, will be trimmed with the newly created interface layers.
+    // Input/output: trimmed except for Organic bodies, partitioned at toolpath generation.
     SupportGeneratorLayersPtr         &intermediate_layers,
     SupportGeneratorLayerStorage      &layer_storage);
 
@@ -54,7 +57,19 @@ SupportGeneratorLayersPtr generate_raft_base(
 	const SupportGeneratorLayersPtr &base_layers,
 	SupportGeneratorLayerStorage    &layer_storage);
 
-void tree_supports_generate_paths(ExtrusionEntitiesPtr &dst, const Polygons &polygons, const Flow &flow, const SupportParameters &support_params);
+// The first support layer widened by inflate into a flange on the bed, as generate_raft_base() widens it without a
+// raft: in steps, each kept off the model by the gap of the first layer but for feet_in_gap, round at the corners or
+// mitered.
+Polygons widen_support_first_layer(const PrintObject &object, const SupportParameters &support_params,
+    Polygons polygons, float inflate, bool round_corners, const Polygons &feet_in_gap = {});
+
+// Close the outer contour and holes counterclockwise and shorten each by clip_length for its seam.
+Polylines draw_perimeters(const ExPolygon &expoly, double clip_length);
+
+// Print the polygons as tree support walls. With double_walls, a body gets a second wall where it lies mostly in
+// double_walls instead of by its area.
+void tree_supports_generate_paths(ExtrusionEntitiesPtr &dst, const Polygons &polygons, const Flow &flow, const SupportParameters &support_params,
+    const Polygons *double_walls = nullptr);
 
 void fill_expolygons_with_sheath_generate_paths(
     ExtrusionEntitiesPtr &dst, const Polygons &polygons, Fill *filler, float density, ExtrusionRole role, const Flow &flow, const SupportParameters& support_params, bool with_sheath, bool no_sort);

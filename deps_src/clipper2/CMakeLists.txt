@@ -37,6 +37,9 @@ target_include_directories(Clipper2
   PUBLIC Clipper2Lib/include
 )
 
+# Orca: scalable allocator (see Clipper2Lib::Vector)
+target_link_libraries(Clipper2 PUBLIC TBB::tbbmalloc)
+
 # Keep the output independent of fused multiply-adds (see CLIPPER2_NO_FP_CONTRACT).
 target_compile_options(Clipper2 PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-ffp-contract=off>)
 

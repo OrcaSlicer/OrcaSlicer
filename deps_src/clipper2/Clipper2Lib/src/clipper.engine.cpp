@@ -9,16 +9,28 @@
 
 #include "clipper2/clipper.engine.h"
 #include "clipper2/clipper.h"
+#include <algorithm>
 #include <cassert>
 #include <stdexcept>
 #include <cmath>
 #include <type_traits>
+#include <oneapi/tbb/scalable_allocator.h>
 
 CLIPPER2_NO_FP_CONTRACT
 
 namespace Clipper2Lib {
 
   static const Rect64 invalid_rect = Rect64(false);
+
+  // Orca: tracked meetings. Active edges from which on tracking them is cheaper than walking them
+  static constexpr size_t min_tracked_edges = 32;
+  // how many edges are walked in the time it takes to find the next meeting of one
+  static constexpr int64_t meeting_cost = 8;
+  // for how many scanbeams the sweep walks the edges when tracking them has not paid off, the first time
+  static constexpr int64_t first_walked_beams = 1024;
+
+  // Orca: scanline list. Up to this length a sorted insertion is cheaper than merging.
+  static constexpr size_t max_insertion_size = 64;
 
   // Every closed path (ie polygon) is made up of a series of vertices forming edge 
   // 'bounds' that alternate between ascending bounds (containing edges going up 
@@ -760,7 +772,7 @@ namespace Clipper2Lib {
   }
 
   void AddPaths_(const Paths64& paths, PathType polytype, bool is_open,
-    std::vector<Vertex*>& vertexLists, LocalMinimaList& locMinList)
+    Vector<VertexList>& vertexLists, LocalMinimaList& locMinList)
   {
     const auto total_vertex_count =
       std::accumulate(paths.begin(), paths.end(), size_t(0),
@@ -768,28 +780,23 @@ namespace Clipper2Lib {
         {return a + path.size(); });
     if (total_vertex_count == 0) return;
 
-    Vertex* allVertices = new Vertex[total_vertex_count], * v = allVertices;
+    // Orca: scalable allocator. The vertices point to each other, so the list mustn't grow past what it reserves
+    VertexList& vertices = vertexLists.emplace_back();
+    vertices.reserve(total_vertex_count);
     for (const Path64& path : paths)
     {
       //for each path create a circular double linked list of vertices
-      Vertex* v0 = v, * curr_v = v, * prev_v = nullptr;
+      Vertex* v0 = nullptr, * curr_v = nullptr, * prev_v = nullptr;
 
-      if (path.empty())
-        continue;
-
-      v->prev = nullptr;
       int cnt = 0;
       for (const Point64& pt : path)
       {
-        if (prev_v)
-        {
-          if (prev_v->pt == pt) continue; // ie skips duplicates
-          prev_v->next = curr_v;
-        }
-        curr_v->prev = prev_v;
-        curr_v->pt = pt;
-        curr_v->flags = VertexFlags::Empty;
-        prev_v = curr_v++;
+        if (prev_v && prev_v->pt == pt) continue; // ie skips duplicates
+        vertices.push_back(Vertex{ pt, nullptr, prev_v, VertexFlags::Empty });
+        curr_v = &vertices.back();
+        if (prev_v) prev_v->next = curr_v;
+        else v0 = curr_v;
+        prev_v = curr_v;
         cnt++;
       }
       if (!prev_v || !prev_v->prev) continue;
@@ -797,7 +804,6 @@ namespace Clipper2Lib {
         prev_v = prev_v->prev;
       prev_v->next = v0;
       v0->prev = prev_v;
-      v = curr_v; // ie get ready for next path
       if (cnt < 2 || (cnt == 2 && !is_open)) continue;
 
       //now find and assign local minima
@@ -859,8 +865,6 @@ namespace Clipper2Lib {
         else prev_v->flags = prev_v->flags | VertexFlags::LocalMax;
       }
     } // end processing current path
-
-    vertexLists.emplace_back(allVertices);
   }
 
   //------------------------------------------------------------------------------
@@ -881,7 +885,6 @@ namespace Clipper2Lib {
   void ReuseableDataContainer64::Clear()
   {
     minima_list_.clear();
-    for (auto v : vertex_lists_) delete[] v;
     vertex_lists_.clear();
   }
 
@@ -903,7 +906,7 @@ namespace Clipper2Lib {
     size_t chunk_size = chunks_ ?
       std::min(2 * chunks_->size, max_arena_chunk_size) : first_arena_chunk_size;
     chunk_size = std::max(chunk_size, header_size + min_free_size);
-    char* mem = static_cast<char*>(::operator new(chunk_size));
+    char* mem = tbb::scalable_allocator<char>().allocate(chunk_size); // Orca: scalable allocator
     chunks_ = new (mem) Chunk{ chunks_, chunk_size };
     front_ = mem + header_size;
     back_ = mem + chunk_size;
@@ -914,7 +917,8 @@ namespace Clipper2Lib {
     while (chunks_)
     {
       Chunk* prev = chunks_->prev;
-      ::operator delete(chunks_);
+      // Orca: scalable allocator, as in AddChunk()
+      tbb::scalable_allocator<char>().deallocate(reinterpret_cast<char*>(chunks_), chunks_->size);
       chunks_ = prev;
     }
 
@@ -939,7 +943,13 @@ namespace Clipper2Lib {
   {
     actives_ = nullptr;
     free_actives_ = nullptr;
-    scanline_list_ = std::priority_queue<int64_t>();
+    // nothing here may allocate, as it runs too when memory runs out during a sweep
+    // Orca: tracked meetings
+    ResetTracking();
+    edge_tops_ = EdgeEventQueue();
+    active_count_ = 0;
+    scanline_list_.clear();
+    new_scanlines_.clear();
     intersect_nodes_.clear();
     sel_order_.clear();
     DisposeAllOutRecs();
@@ -951,6 +961,11 @@ namespace Clipper2Lib {
 #endif
     arena_.Release();
     sweep_bands_.clear();
+    // Orca: edge runs, they point to vertices and to the ring points released above
+    input_runs_.clear();
+    output_runs_.clear();
+    ring_runs_.clear();
+    is_input_in_range_ = true;
   }
 
 
@@ -958,7 +973,7 @@ namespace Clipper2Lib {
   {
     CleanUp();
     DisposeVerticesAndLocalMinima();
-    current_locmin_iter_ = minima_list_.begin();
+    SetLocalMinima(minima_list_.begin());
     minima_list_sorted_ = false;
     has_open_paths_ = false;
   }
@@ -973,9 +988,13 @@ namespace Clipper2Lib {
     }
     // the local minima aren't added to scanline_list_ since they're already
     // sorted, instead PopScanline() merges them with scanline_list_
-    current_locmin_iter_ = minima_list_.begin();
+    SetLocalMinima(minima_list_.begin());
     actives_ = nullptr;
     sel_ = nullptr;
+    // Orca: tracked meetings
+    tracking_loss_ = 0;
+    edges_to_walk_ = 0;
+    beams_to_walk_ = first_walked_beams;
     succeeded_ = true;
   }
 
@@ -1054,36 +1073,207 @@ namespace Clipper2Lib {
     }
   }
 
-  void ClipperBase::InsertScanline(int64_t y)
+  // Orca: scanline list. Adds the top of a new or continued edge to the sorted scanline_list_. When the list is long,
+  // PopScanline() merges in all the tops added at one scanline together.
+  inline void ClipperBase::InsertScanline(Active& e)
   {
-    scanline_list_.push(y);
+    if (is_tracking_)
+    {
+      InsertEdgeTop(e);
+      return;
+    }
+
+    const int64_t y = e.top.y;
+    size_t i = scanline_list_.size();
+    if (i >= max_insertion_size)
+    {
+      new_scanlines_.push_back(y);
+      return;
+    }
+    scanline_list_.push_back(y);
+    int64_t* list = scanline_list_.data();
+    for (; i > 0 && list[i - 1] > y; --i) list[i] = list[i - 1];
+    list[i] = y;
   }
 
 
-  bool ClipperBase::PeekLocMinY(int64_t& y) const
+  // Orca: tracked meetings, from here to ResetTracking()
+  void ClipperBase::InsertEdgeTop(Active& e)
   {
-    if (current_locmin_iter_ == minima_list_.end()) return false;
+    edge_tops_.push({ e.top.y, &e });
+    MarkChanged(e.prev_in_ael);
+    MarkChanged(&e);
+  }
 
-    y = current_locmin_iter_->vertex->pt.y;
+
+  int64_t ClipperBase::TrackedX(const Active& e) const
+  {
+    return IsHorizontal(e) ? e.curr_x : TopX(e, scan_y_);
+  }
+
+
+  // e's position at the current scanline
+  inline int64_t ClipperBase::CurrX(const Active& e) const
+  {
+    return is_tracking_ ? TrackedX(e) : e.curr_x;
+  }
+
+
+  // to call when e, its position in the AEL or its next edge changes
+  inline void ClipperBase::MarkChanged(Active* e)
+  {
+    if (is_tracking_ && e && !e->is_changed) AddChangedEdge(*e);
+  }
+
+
+  void ClipperBase::AddChangedEdge(Active& e)
+  {
+    e.is_changed = true;
+    changed_edges_.push_back(&e);
+  }
+
+
+  // The first y the sweep reaches after y, so the largest one less than y, at which e and next,
+  // neighbours in the AEL, may be out of order once both positions are rounded, or the lowest int64_t if there is none.
+  // It may be too early, never too late.
+  static int64_t GetMeetingY(const Active& e, const Active& next, int64_t y)
+  {
+    constexpr int64_t never = std::numeric_limits<int64_t>::min();
+    // Rounded positions are out of order only if the lines are less than this apart: it covers the error of
+    // TopX() and of the distances below.
+    constexpr double margin = 1.0 / 128;
+    constexpr double max_x = double(int64_t(1) << 40);
+    const int64_t end_y = std::max(e.top.y, next.top.y);
+    if (end_y >= y) return y - 1;
+
+    const double bot_gap = double(next.bot.x - e.bot.x);
+    const double end_x1 = e.dx * double(end_y - e.bot.y);
+    const double end_x2 = next.dx * double(end_y - next.bot.y);
+    if (std::fabs(bot_gap) + std::fabs(end_x1) + std::fabs(end_x2) > max_x) return y - 1;
+    if (e.dx == next.dx && (e.bot == next.bot || (e.dx == 0 && e.bot.x <= next.bot.x))) return never;
+
+    const double gap = bot_gap + (next.dx * double(y - 1 - next.bot.y) - e.dx * double(y - 1 - e.bot.y));
+    if (!(gap > margin)) return y - 1;
+    const double end_gap = bot_gap + (end_x2 - end_x1);
+    if (end_gap > margin) return never;
+    // the distance lost with each unit upwards
+    const double closing = next.dx - e.dx;
+    // in order at end_y itself and far enough apart one unit before it: mostly edges that share their top
+    if (end_gap + closing > margin && TopX(e, end_y) <= TopX(next, end_y)) return never;
+    if (!(closing > 0)) return y - 1;
+    const double steps = std::floor((gap - margin) / closing);
+    return steps < double(y - 1 - end_y) ? y - 1 - int64_t(steps) : end_y;
+  }
+
+
+  void ClipperBase::SetMeeting(Active& e, int64_t y)
+  {
+    e.meet_y = e.next_in_ael ? GetMeetingY(e, *e.next_in_ael, y) : std::numeric_limits<int64_t>::min();
+    if (e.meet_y != std::numeric_limits<int64_t>::min()) meetings_.push({ e.meet_y, &e });
+  }
+
+
+  void ClipperBase::StartTracking(const int64_t top_y)
+  {
+    is_tracking_ = true;
+    scanline_list_.clear();
+
+    // the scanline popped last is top_y, and its edges are still there
+    for (Active* e = actives_; e; e = e->next_in_ael)
+    {
+      MarkChanged(e);
+      if (e->top.y == top_y)
+        ending_edges_.push_back(e);
+      else
+        InsertScanline(*e);
+    }
+  }
+
+
+  void ClipperBase::StopTracking()
+  {
+    for (Active* e = actives_; e; e = e->next_in_ael)
+    {
+      e->is_changed = false;
+      e->meet_y = std::numeric_limits<int64_t>::min();
+    }
+
+    for (; !edge_tops_.empty(); edge_tops_.pop()) scanline_list_.push_back(edge_tops_.top().y);
+    std::reverse(scanline_list_.begin(), scanline_list_.end());
+    ResetTracking();
+  }
+
+
+  void ClipperBase::ResetTracking()
+  {
+    is_tracking_ = false;
+    changed_edges_.clear();
+    crossed_edges_.clear();
+    ending_edges_.clear();
+    meetings_ = EdgeEventQueue();
+  }
+
+
+  // Orca: scanline list, keeps the y of the next local minima too
+  void ClipperBase::SetLocalMinima(LocalMinimaList::iterator iter)
+  {
+    current_locmin_iter_ = iter;
+    has_locmin_ = iter != minima_list_.end();
+
+    if (has_locmin_) locmin_y_ = iter->vertex->pt.y;
+  }
+
+
+  // Orca: scanline list
+  void ClipperBase::MergeNewScanlines()
+  {
+    std::sort(new_scanlines_.begin(), new_scanlines_.end());
+    size_t i = scanline_list_.size(), k = new_scanlines_.size();
+    scanline_list_.resize(i + k);
+
+    // from the end on, where the next scanlines are, as far as new ones are left
+    while (k > 0)
+    {
+      const bool is_new = i == 0 || scanline_list_[i - 1] <= new_scanlines_[k - 1];
+      scanline_list_[i + k - 1] = is_new ? new_scanlines_[k - 1] : scanline_list_[i - 1];
+      --(is_new ? k : i);
+    }
+
+    new_scanlines_.clear();
+  }
+
+  // Orca: tracked meetings, PopScanline() while there are any
+  bool ClipperBase::PopEdgeTops(int64_t& y)
+  {
+    if (!has_locmin_ && edge_tops_.empty()) return false;
+    y = has_locmin_ ? locmin_y_ : edge_tops_.top().y;
+    if (!edge_tops_.empty() && edge_tops_.top().y > y) y = edge_tops_.top().y;
+
+    for (ending_edges_.clear(); !edge_tops_.empty() && edge_tops_.top().y == y; edge_tops_.pop())
+      ending_edges_.push_back(edge_tops_.top().edge);
+
     return true;
   }
 
 
   bool ClipperBase::PopScanline(int64_t& y)
   {
+    if (is_tracking_) return PopEdgeTops(y);  // Orca: tracked meetings
+
+    // Orca: scanline list
+    if (!new_scanlines_.empty()) MergeNewScanlines();
+
     // the next scanline is the larger of the next local minima's y (local
-    // minima are sorted by descending y) and the top of scanline_list_
-    int64_t locmin_y = 0;
-    const bool has_locmin = PeekLocMinY(locmin_y);
+    // minima are sorted by descending y) and the last of scanline_list_
 
-    if (!has_locmin && scanline_list_.empty()) return false;
+    if (!has_locmin_ && scanline_list_.empty()) return false;
 
-    y = has_locmin ? locmin_y : scanline_list_.top();
+    y = has_locmin_ ? locmin_y_ : scanline_list_.back();
 
-    if (!scanline_list_.empty() && scanline_list_.top() > y) y = scanline_list_.top();
+    if (!scanline_list_.empty() && scanline_list_.back() > y) y = scanline_list_.back();
 
-    while (!scanline_list_.empty() && y == scanline_list_.top())
-      scanline_list_.pop();  // Pop duplicates.
+    while (!scanline_list_.empty() && y == scanline_list_.back())
+      scanline_list_.pop_back();  // Pop duplicates.
 
     return true;
   }
@@ -1091,11 +1281,10 @@ namespace Clipper2Lib {
 
   bool ClipperBase::PopLocalMinima(int64_t y, LocalMinima*& local_minima)
   {
-    int64_t locmin_y = 0;
+    if (!has_locmin_ || locmin_y_ != y) return false;
 
-    if (!PeekLocMinY(locmin_y) || locmin_y != y) return false;
-
-    local_minima = &*current_locmin_iter_++;
+    local_minima = &*current_locmin_iter_;
+    SetLocalMinima(current_locmin_iter_ + 1);
     return true;
   }
 
@@ -1109,7 +1298,6 @@ namespace Clipper2Lib {
   void ClipperBase::DisposeVerticesAndLocalMinima()
   {
     minima_list_.clear();
-    for (auto v : vertex_lists_) delete[] v;
     vertex_lists_.clear();
   }
 
@@ -1324,10 +1512,12 @@ namespace Clipper2Lib {
     }
   }
 
-  bool IsValidAelOrder(const Active& resident, const Active& newcomer)
+  inline bool ClipperBase::IsValidAelOrder(const Active& resident, const Active& newcomer) const
   {
-    if (newcomer.curr_x != resident.curr_x)
-        return newcomer.curr_x > resident.curr_x;
+    // the newcomer starts at the current scanline
+    const int64_t resident_x = CurrX(resident);  // Orca: tracked meetings
+    if (newcomer.curr_x != resident_x)
+        return newcomer.curr_x > resident_x;
 
     //get the turning direction  a1.top, a2.bot, a2.top
     int i = CrossProductSign(resident.top, newcomer.bot, newcomer.top);
@@ -1385,8 +1575,8 @@ namespace Clipper2Lib {
     {
       e2 = actives_;
 
-      if (finger && finger->curr_x < e.curr_x &&
-        (!finger->prev_in_ael || finger->prev_in_ael->curr_x < e.curr_x))
+      if (finger && CurrX(*finger) < e.curr_x &&
+        (!finger->prev_in_ael || CurrX(*finger->prev_in_ael) < e.curr_x))  // Orca: tracked meetings
         e2 = finger;
 
       while (e2->next_in_ael && IsValidAelOrder(*e2->next_in_ael, e))
@@ -1399,11 +1589,18 @@ namespace Clipper2Lib {
       e.prev_in_ael = e2;
       e2->next_in_ael = &e;
     }
+
+    ++active_count_;
+    MarkChanged(e.prev_in_ael);  // Orca: tracked meetings
+    MarkChanged(&e);
   }
 
 
-  void InsertRightEdge(Active& e, Active& e2)
+  inline void ClipperBase::InsertRightEdge(Active& e, Active& e2)
   {
+    ++active_count_;
+    MarkChanged(&e);  // Orca: tracked meetings
+    MarkChanged(&e2);
     e2.next_in_ael = e.next_in_ael;
     if (e.next_in_ael) e.next_in_ael->prev_in_ael = &e2;
     e2.prev_in_ael = &e;
@@ -1526,7 +1723,7 @@ namespace Clipper2Lib {
         else
         {
           CheckJoinRight(*right_bound, right_bound->bot);
-          InsertScanline(right_bound->top.y);
+          InsertScanline(*right_bound);
         }
       }
       else if (contributing)
@@ -1537,7 +1734,7 @@ namespace Clipper2Lib {
       if (IsHorizontal(*left_bound))
         PushHorz(*left_bound);
       else
-        InsertScanline(left_bound->top.y);
+        InsertScanline(*left_bound);
     }  // while (PopLocalMinima())
   }
 
@@ -1795,6 +1992,10 @@ namespace Clipper2Lib {
   {
     outrec = GetRealOutRec(outrec);
     if (!outrec || outrec->is_open) return;
+
+    // Orca: edge runs, the ring's points change below
+    if (outrec->idx < ring_runs_.size()) ring_runs_[outrec->idx].is_known = false;
+
     // rings split off while cleaning are triangles, which cleaning leaves as they are, so by a twist's turn every ring
     // but the pending twists has its final winding
     const bool judged = outrec->is_pending;
@@ -1926,6 +2127,72 @@ namespace Clipper2Lib {
     return along_side || (below && above);
   }
 
+  // Orca: adds the edges from one node to the next one that is_end holds for, in runs short enough to be passed over by
+  // their bounds. Returns whether every node after the first is in range.
+  template <typename Node, typename IsEnd>
+  static bool AddEdgeRuns(const Node* first, PathType polytype, IsEnd is_end, Vector<EdgeRun<Node>>& runs)
+  {
+    constexpr size_t max_count = 32;
+    bool is_in_range = true;
+    const Node* node = first;
+
+    do
+    {
+      EdgeRun<Node> run{ node, 0, Rect64(node->pt.x, node->pt.y, node->pt.x, node->pt.y), polytype };
+
+      do
+      {
+        node = node->next;
+        ++run.count;
+        run.bounds += Rect64(node->pt.x, node->pt.y, node->pt.x, node->pt.y);
+        is_in_range = is_in_range && IsInRange(node->pt);
+      } while (run.count < max_count && !is_end(node));
+
+      runs.push_back(run);
+    } while (!is_end(node));
+
+    return is_in_range;
+  }
+
+  // Orca: edge runs, this and the next function
+  void ClipperBase::FindInputRuns()
+  {
+    for (const auto& lm : minima_list_)
+    {
+      if (lm.is_open) continue;
+
+      // each closed path's edges run from one local minimum to the next
+      const bool is_in_range = AddEdgeRuns<Vertex>(lm.vertex, lm.polytype,
+        [](const Vertex* v) { return (v->flags & VertexFlags::LocalMin) != VertexFlags::Empty; }, input_runs_);
+      is_input_in_range_ = is_input_in_range_ && is_in_range;
+    }
+  }
+
+  const RingRuns& ClipperBase::GetRingRuns(const OutRec* ring)
+  {
+    if (ring->idx >= ring_runs_.size()) ring_runs_.resize(outrec_list_.size());
+
+    RingRuns& result = ring_runs_[ring->idx];
+
+    if (result.is_known) return result;
+
+    result = RingRuns();
+    result.is_known = true;
+    result.first = output_runs_.size();
+
+    if (!ring->is_open && IsValidClosedPath(ring->pts))
+    {
+      result.is_in_range = AddEdgeRuns<OutPt>(ring->pts, PathType::Subject,
+        [ring](const OutPt* op) { return op == ring->pts; }, output_runs_);
+    }
+
+    result.count = output_runs_.size() - result.first;
+
+    for (size_t i = result.first; i < output_runs_.size(); ++i) result.bounds += output_runs_[i].bounds;
+
+    return result;
+  }
+
   // Rounding a neck narrower than a unit can twist it into an X, leaving a triangular loop beyond it with the
   // opposite sign. The loop is a real region when, at a point q inside it and inside the rest of the ring, the
   // input's answer is the one the loop claims, and no point of the loop farther than near_dist from the input can
@@ -1934,7 +2201,7 @@ namespace Clipper2Lib {
   // edge. No other ring may enter the loop. A path or ring wholly inside the loop and beyond near_dist of its sides
   // is left out, its winding at q too, since the loop claims only the region around it. A PolyTree may already have
   // nested such a ring under the rest of the ring instead of under the loop, so there it still counts.
-  bool ClipperBase::IsTwistARegion(OutRec* twist, OutRec** waits_for) const
+  bool ClipperBase::IsTwistARegion(OutRec* twist, OutRec** waits_for)
   {
     // a point nearer than this to an input edge may lie on either side of the rounded output's boundary
     constexpr double near_dist = 0.7;
@@ -2005,18 +2272,24 @@ namespace Clipper2Lib {
         std::all_of(corners, corners + 3, [&](const Point64& c)
           { return PerpendicDistFromLineSqrd(pt, c, corners[(&c - corners + 1) % 3]) >= near_dist * near_dist; });
     };
+    // Orca: edge runs. Edges wholly above, below or left of these bounds neither enter the loop nor wind round q,
+    // while those wholly right of them may wind round it.
+    const auto is_apart = [&](const Rect64& r) { return r.bottom < top || r.top > bottom || r.right < left; };
     std::vector<std::pair<Point64, Point64>> near_edges;
     int wind[2] = { 0, 0 };
 
-    for (const auto& lm : minima_list_)
+    if (input_runs_.empty()) FindInputRuns();
+
+    if (!is_input_in_range_) return false;
+
+    for (const EdgeRun<Vertex>& run : input_runs_)
     {
-      if (lm.is_open) continue;
+      if (is_apart(run.bounds)) continue;
 
-      int& w = wind[lm.polytype == PathType::Clip];
-      const Vertex* v = lm.vertex;
+      int& w = wind[run.polytype == PathType::Clip];
+      const Vertex* v = run.first;
 
-      // each closed path's edges run from one local minimum to the next
-      do
+      for (size_t i = 0; i < run.count; ++i, v = v->next)
       {
         const Point64& u0 = v->pt;
         const Point64& u1 = v->next->pt;
@@ -2033,35 +2306,46 @@ namespace Clipper2Lib {
 
           if (local) near_edges.emplace_back(u0, u1);
         }
-
-        v = v->next;
-      } while ((v->flags & VertexFlags::LocalMin) == VertexFlags::Empty);
+      }
     }
 
     int rest_wind = 0, other_wind = 0;
 
     for (OutRec* ring : outrec_list_)
     {
-      if (ring == twist || ring->is_open || !IsValidClosedPath(ring->pts)) continue;
+      if (ring == twist) continue;
 
-      OutPt* op = ring->pts;
+      const RingRuns& runs = GetRingRuns(ring);
+
+      if (runs.count == 0) continue;
+
+      if (!runs.is_in_range) return false;
+
+      // a closed ring doesn't wind round a point outside its bounds
+      if (is_apart(runs.bounds) || runs.bounds.left > right) continue;
+
       int twist_wind = 0;
+      int& ring_wind = ring == outrec ? rest_wind : ring->is_pending ? twist_wind : other_wind;
 
-      do
+      for (size_t i = runs.first; i < runs.first + runs.count; ++i)
       {
-        const Point64& u = op->pt;
-        const Point64& v = op->next->pt;
-        int& ring_wind = ring == outrec ? rest_wind : ring->is_pending ? twist_wind : other_wind;
-        const bool deep = ring != outrec && !using_polytree_ && is_deep(u) && is_deep(v);
+        if (is_apart(output_runs_[i].bounds)) continue;
 
-        if (!deep && !AddEdgeWinding(u, v, q, ring_wind)) return false;
+        const OutPt* op = output_runs_[i].first;
 
-        if (!deep && SegmentEntersTriangle(corners, u, v) && (ring != outrec || !is_local(u) || !is_local(v) ||
-          std::none_of(near_edges.begin(), near_edges.end(),
-            [&](const auto& s) { return cut_is_near(u, v, s.first, s.second); }))) return false;
+        for (size_t j = 0; j < output_runs_[i].count; ++j, op = op->next)
+        {
+          const Point64& u = op->pt;
+          const Point64& v = op->next->pt;
+          const bool deep = ring != outrec && !using_polytree_ && is_deep(u) && is_deep(v);
 
-        op = op->next;
-      } while (op != ring->pts);
+          if (!deep && !AddEdgeWinding(u, v, q, ring_wind)) return false;
+
+          if (!deep && SegmentEntersTriangle(corners, u, v) && (ring != outrec || !is_local(u) || !is_local(v) ||
+            std::none_of(near_edges.begin(), near_edges.end(),
+              [&](const auto& s) { return cut_is_near(u, v, s.first, s.second); }))) return false;
+        }
+      }
 
       // a twist not yet judged may still go, so a small triangle waits for it
       if (twist_wind != 0)
@@ -2284,7 +2568,7 @@ namespace Clipper2Lib {
       return;
     }
 
-    InsertScanline(e->top.y);
+    InsertScanline(*e);
 
     //rounded TopX values can hide a wrong order between edges leaving a shared
     //vertex, so restore their order here rather than crossing them further on
@@ -2658,6 +2942,11 @@ namespace Clipper2Lib {
     else
       actives_ = next;
     if (next) next->prev_in_ael = prev;
+    --active_count_;
+
+    MarkChanged(prev);  // Orca: tracked meetings
+    e.meet_y = std::numeric_limits<int64_t>::min();
+
     // cleared so that a repeat call still sees the edge as deleted
     e.prev_in_ael = nullptr;
     e.next_in_ael = nullptr;
@@ -2745,7 +3034,8 @@ namespace Clipper2Lib {
 
     while (succeeded_)
     {
-      InsertLocalMinimaIntoAEL(y);
+      if (has_locmin_ && locmin_y_ == y) InsertLocalMinimaIntoAEL(y);  // Orca: scanline list
+
       Active* e;
       while (PopHorz(e)) DoHorizontal(*e);
       if (horz_seg_list_.size() > 0)
@@ -2957,9 +3247,202 @@ namespace Clipper2Lib {
     }
   }
 
+  // Orca: finds the neighbours that are out of order at the top of the scanbeam, by their left edges.
+  bool ClipperBase::FindCrossedEdges(const int64_t top_y)
+  {
+    for (Active* e : changed_edges_)
+    {
+      e->is_changed = false;
+      // not one deleted since
+      if (e->prev_in_ael || e->next_in_ael || e == actives_) SetMeeting(*e, bot_y_);
+    }
+
+    changed_edges_.clear();
+    crossed_edges_.clear();
+
+    while (!meetings_.empty() && meetings_.top().y >= top_y)
+    {
+      const EdgeEvent meeting = meetings_.top();
+      Active& e = *meeting.edge;
+      meetings_.pop();
+
+      if (e.meet_y != meeting.y) continue;  // no longer true
+
+      if (TopX(*e.next_in_ael, top_y) < TopX(e, top_y))
+      {
+        // its crossing changes it, which sets the next meeting
+        e.meet_y = std::numeric_limits<int64_t>::min();
+        crossed_edges_.push_back(&e);
+      }
+      else
+      {
+        // neighbours lying on each other are looked at again at every scanline
+        tracking_loss_ += meeting_cost;
+        SetMeeting(e, top_y);
+      }
+    }
+
+    return !crossed_edges_.empty();
+  }
+
+
+  // Orca: finds the intersections of the scanbeam from the edges around the crossed neighbours. Gives up when these are
+  // too many, or when two intersections share a point: the order of those depends on the positions in the AEL.
+  bool ClipperBase::BuildNearIntersectList(const int64_t top_y)
+  {
+    constexpr size_t max_edges = 64;
+    sel_order_.clear();
+    for (Active* e : crossed_edges_) e->is_crossed = true;
+    size_t count = 0;
+
+    // Mark the ranges of edges that may change places. A range takes in every neighbour that is out of
+    // order with one of its edges, and any other range it meets.
+    for (Active* crossed : crossed_edges_)
+    {
+      if (crossed->is_near) continue;
+      Active* first = crossed, * last = crossed;
+      int64_t min_x = std::numeric_limits<int64_t>::max(), max_x = std::numeric_limits<int64_t>::min();
+      auto take = [&](Active& e)
+      {
+        max_x = std::max(max_x, e.curr_x);
+        min_x = std::min(min_x, e.curr_x);
+        e.is_near = true;
+        ++count;
+      };
+      crossed->curr_x = TopX(*crossed, top_y);
+      take(*crossed);
+
+      for (bool is_growing = true; is_growing && count <= max_edges;)
+      {
+        is_growing = false;
+
+        for (Active* e = last->next_in_ael; e && count <= max_edges; e = e->next_in_ael)
+        {
+          e->curr_x = TopX(*e, top_y);
+          if (e->curr_x >= max_x && !e->is_crossed && !e->is_near) break;
+          take(*e);
+          last = e;
+          is_growing = true;
+        }
+
+        for (Active* e = first->prev_in_ael; e && count <= max_edges; e = e->prev_in_ael)
+        {
+          e->curr_x = TopX(*e, top_y);
+          if (e->curr_x <= min_x && !e->is_near && !(e->prev_in_ael && e->prev_in_ael->is_crossed)) break;
+          take(*e);
+          first = e;
+          is_growing = true;
+        }
+      }
+
+      if (count > max_edges) break;
+    }
+
+    bool is_done = count <= max_edges;
+
+    for (Active* e : crossed_edges_)
+    {
+      e->is_crossed = false;
+      if (!e->is_near) continue;
+      while (e->prev_in_ael && e->prev_in_ael->is_near) e = e->prev_in_ael;
+      // an insertion sort: an edge intersects every edge it passes
+      const size_t base = sel_order_.size();
+
+      for (; e && e->is_near; e = e->next_in_ael)
+      {
+        e->is_near = false;
+        if (!is_done) continue;
+        size_t i = sel_order_.size();
+        sel_order_.push_back(e);
+
+        for (; i > base && sel_order_[i - 1]->curr_x > e->curr_x; --i)
+        {
+          AddNewIntersectNode(*sel_order_[i - 1], *e, top_y);
+          sel_order_[i] = sel_order_[i - 1];
+        }
+
+        sel_order_[i] = e;
+      }
+    }
+    if (is_done)
+    {
+      std::stable_sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSort);
+      is_done = std::adjacent_find(intersect_nodes_.begin(), intersect_nodes_.end(),
+        [](const IntersectNode& a, const IntersectNode& b) { return a.pt == b.pt; }) == intersect_nodes_.end();
+    }
+
+    if (!is_done) intersect_nodes_.clear();
+    return is_done;
+  }
+
+
+  // Orca: puts the edges ending at y in the order of the AEL, where the positions at y don't decrease.
+  void ClipperBase::SortEndingEdges(const int64_t y)
+  {
+    if (ending_edges_.size() < 2) return;
+    std::sort(ending_edges_.begin(), ending_edges_.end(),
+      [](const Active* a, const Active* b) { return a->top.x < b->top.x; });
+
+    for (size_t i = 0, j; i < ending_edges_.size(); i = j)
+    {
+      const int64_t x = ending_edges_[i]->top.x;
+      for (j = i + 1; j < ending_edges_.size() && ending_edges_[j]->top.x == x; ++j);
+      if (j == i + 1) continue;
+
+      Active* e = ending_edges_[i];
+      while (e->prev_in_ael && TopX(*e->prev_in_ael, y) == x) e = e->prev_in_ael;
+      size_t k = i;
+
+      for (; e && k < j && TopX(*e, y) == x; e = e->next_in_ael)
+        if (e->top.y == y) ending_edges_[k++] = e;
+
+      // the positions at y don't decrease along the AEL, so the edges ending at x lie side by side
+      assert(k == j);
+    }
+  }
+
+
   void ClipperBase::DoIntersections(const int64_t top_y)
   {
     curr_x_at_top_ = false;
+
+    // Orca: tracked meetings. Walking a few edges is cheaper than tracking them, and so is walking many edges when
+    // more than one in meeting_cost of them is looked at again at each scanline. Once tracking has lost some walks, the
+    // sweep walks the edges for some scanbeams, and twice as many each time.
+    const int64_t edge_count = int64_t(active_count_);
+
+    if (is_tracking_ && active_count_ < min_tracked_edges / 2)
+      StopTracking();
+    else if (is_tracking_ && tracking_loss_ > 2 * meeting_cost * edge_count)
+    {
+      StopTracking();
+      tracking_loss_ = 0;
+      edges_to_walk_ = beams_to_walk_ * edge_count;
+      beams_to_walk_ *= 2;
+    }
+    else if (edges_to_walk_ > 0)
+      edges_to_walk_ -= edge_count;
+    else if (!is_tracking_ && active_count_ >= min_tracked_edges)
+      StartTracking(top_y);
+
+    if (is_tracking_)
+    {
+      tracking_loss_ += meeting_cost * int64_t(changed_edges_.size()) - edge_count;
+      tracking_loss_ = std::max(tracking_loss_, int64_t(0));
+      const bool is_crossed = FindCrossedEdges(top_y);
+      scan_y_ = top_y;
+      if (!is_crossed) return;
+
+      if (BuildNearIntersectList(top_y))
+      {
+        ProcessIntersectList();
+        intersect_nodes_.clear();
+        return;
+      }
+
+      // The edges are walked after all, which was counted as saved. The search in vain counts as another walk.
+      tracking_loss_ += 2 * edge_count;
+    }
     if (BuildIntersectList(top_y))
     {
       ProcessIntersectList();
@@ -3134,6 +3617,10 @@ namespace Clipper2Lib {
     e1.prev_in_ael = &e2;
     e1.next_in_ael = next;
     if (!e2.prev_in_ael) actives_ = &e2;
+
+    MarkChanged(prev);  // Orca: tracked meetings
+    MarkChanged(&e2);
+    MarkChanged(&e1);
   }
 
   inline OutPt* GetLastOp(const Active& hot_edge)
@@ -3254,15 +3741,17 @@ namespace Clipper2Lib {
           return;
         }
 
+        const int64_t e_x = CurrX(*e);  // Orca: tracked meetings
+
         //if horzEdge is a maxima, keep going until we reach
         //its maxima pair, otherwise check for break conditions
         if (vertex_max != horz.vertex_top || IsOpenEnd(horz))
         {
           //otherwise stop when 'ae' is beyond the end of the horizontal line
-          if ((is_left_to_right && e->curr_x > horz_right) ||
-            (!is_left_to_right && e->curr_x < horz_left)) break;
+          if ((is_left_to_right && e_x > horz_right) ||
+            (!is_left_to_right && e_x < horz_left)) break;
 
-          if (e->curr_x == horz.top.x && !IsHorizontal(*e))
+          if (e_x == horz.top.x && !IsHorizontal(*e))
           {
             pt = NextVertex(horz)->pt;
             if (is_left_to_right)
@@ -3286,7 +3775,7 @@ namespace Clipper2Lib {
           }
         }
 
-        pt = Point64(e->curr_x, horz.bot.y);
+        pt = Point64(e_x, horz.bot.y);
 #ifdef USINGZ
         collect_crossing_ops_ = zCallback_ != nullptr;
 #endif
@@ -3299,7 +3788,7 @@ namespace Clipper2Lib {
 #ifdef USINGZ
           SetCrossingZ(horz, *e);
 #endif
-          horz.curr_x = e->curr_x;
+          horz.curr_x = e_x;
           e = horz.next_in_ael;
         }
         else
@@ -3310,7 +3799,7 @@ namespace Clipper2Lib {
 #ifdef USINGZ
           SetCrossingZ(*e, horz);
 #endif
-          horz.curr_x = e->curr_x;
+          horz.curr_x = e_x;
           e = horz.prev_in_ael;
         }
 
@@ -3368,6 +3857,24 @@ namespace Clipper2Lib {
 
   void ClipperBase::DoTopOfScanbeam(const int64_t y)
   {
+    if (is_tracking_)  // Orca: tracked meetings
+    {
+      SortEndingEdges(y);
+
+      // nothing below reorders the edges still to be visited, see the next loop
+      for (Active* e : ending_edges_)
+      {
+        if (!e->prev_in_ael && !e->next_in_ael && e != actives_) continue;
+
+        if (IsMaxima(*e))
+          DoMaxima(*e);
+        else
+          DoIntermediateVertex(*e);
+      }
+
+      return;
+    }
+
     if (curr_x_at_top_)
     {
       //On a sorted beam every curr_x is already at y and only the edges ending at y change. Nothing
@@ -3497,7 +4004,7 @@ namespace Clipper2Lib {
     {
       if (PerpendicDistFromLineSqrd(pt, prev->bot, prev->top) > 0.25) return;
     }
-    else if (e.curr_x != prev->curr_x) return;
+    else if (CurrX(e) != CurrX(*prev)) return;  // Orca: tracked meetings
     if (!IsCollinear(e.top, pt, prev->top)) return;
 
     // when the region between the edges is filled, it ends at pt, and linking their ends without pt would cut it off
@@ -3524,12 +4031,10 @@ namespace Clipper2Lib {
     if ((pt.y < e.top.y +2 || pt.y < next->top.y +2) &&
       ((e.bot.y > pt.y) || (next->bot.y > pt.y))) return; // avoid trivial joins
 
-    if (check_curr_x)
-    {
-      if (PerpendicDistFromLineSqrd(pt, next->bot, next->top) > 0.35) return;
-    }
-    else if (e.curr_x != next->curr_x) return;
+    // Orca: cheaper test first. The distance is the costlier one, and hardly any edges are collinear.
+    if (!check_curr_x && CurrX(e) != CurrX(*next)) return;  // Orca: tracked meetings
     if (!IsCollinear(e.top, pt, next->top)) return;
+    if (check_curr_x && PerpendicDistFromLineSqrd(pt, next->bot, next->top) > 0.35) return;
 
     // when the region between the edges is filled, it ends at pt, and linking their ends without pt would cut it off
     if (e.outrec != next->outrec && IsFront(e)) AddOutPt(e, pt);
