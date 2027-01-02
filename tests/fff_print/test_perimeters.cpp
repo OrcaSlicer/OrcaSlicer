@@ -28,7 +28,9 @@
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/Surface.hpp"
 #include "libslic3r/SurfaceCollection.hpp"
+#include <initializer_list>
 #include <limits>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -2730,4 +2732,202 @@ TEST_CASE("A modifier that changes only the small support perimeter speed leaves
         CAPTURE(layer->print_z);
         CHECK(wall_groups(*layer) == 1);
     }
+}
+
+namespace {
+
+// The modifier of slice_speed_modifier_box() covers the box over this range of x, and all of it in y and z.
+constexpr double modifier_min_x = 15., modifier_max_x = 25.;
+
+// A 40 x 20 x 3 mm box at 0.2 mm layers with its corner at the origin and, unless `modifier_items` is empty, a modifier
+// across its middle with these settings.
+void slice_speed_modifier_box(Print &print, Model &model, std::initializer_list<ConfigBase::SetDeserializeItem> items,
+                              std::initializer_list<ConfigBase::SetDeserializeItem> modifier_items)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",                  0.2 },
+        { "initial_layer_print_height",    0.2 },
+        { "wall_loops",                    2 },
+        { "sparse_infill_density",         "15%" },
+        { "outer_wall_speed",              "200" },
+        { "inner_wall_speed",              "300" },
+        { "gap_infill_speed",              "250" },
+        { "small_perimeter_threshold",     "0" },
+        { "enable_overhang_speed",         "0" },
+        { "slow_down_layers",              0 },
+        { "skirt_loops",                   0 },
+        { "brim_type",                     "no_brim" },
+        { "filament_max_volumetric_speed", "1000" },
+        { "slow_down_for_layer_cooling",   "0" },
+    });
+    config.set_deserialize_strict(items);
+    init_print({ make_cube(40, 20, 3) }, print, model, config, nullptr, false);
+    if (modifier_items.size() > 0) {
+        TriangleMesh modifier = make_cube(modifier_max_x - modifier_min_x, 30, 10);
+        modifier.translate(float(modifier_min_x), -5, -2);
+        DynamicPrintConfig modifier_config;
+        modifier_config.set_deserialize_strict(modifier_items);
+        model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+            ->config.apply(modifier_config);
+    }
+    print.apply(model, config);
+    print.process();
+}
+
+// Number and total length of the outer walls of the middle layer. Every loop has to stay closed.
+std::pair<size_t, double> outer_walls(const Print &print)
+{
+    std::pair<size_t, double> out { 0, 0. };
+    const auto               &layers = print.objects().front()->layers();
+    for (const LayerRegion *region : layers[layers.size() / 2]->regions())
+        for (const ExtrusionEntity *wall : region->perimeters.flatten().entities) {
+            if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(wall))
+                for (size_t i = 0; i < loop->paths.size(); ++ i)
+                    CHECK(loop->paths[i].last_point() == loop->paths[(i + 1) % loop->paths.size()].first_point());
+            if (wall->role() == erExternalPerimeter) {
+                ++ out.first;
+                out.second += unscale<double>(wall->length());
+            }
+        }
+    return out;
+}
+
+// The speeds in mm/s at which the G-code extrudes `role` above the first layer, inside and outside the modifier.
+std::pair<std::set<int>, std::set<int>> speeds_around_modifier(Print &print, const std::string &role)
+{
+    struct Move { double x0, x1, speed; };
+    std::vector<Move> moves;
+    std::string       current;
+    GCodeReader       reader;
+    reader.parse_buffer(gcode(print), [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment { line.comment() };
+        if (comment.rfind("TYPE:", 0) == 0)
+            current = comment.substr(5);
+        else if (comment.rfind(" FEATURE: ", 0) == 0)
+            current = comment.substr(10);
+        if (current == role && self.z() > 0.3 && line.extruding(self) && line.dist_XY(self) > 0.5)
+            moves.push_back({ self.x(), line.new_X(self), line.new_F(self) / MM_PER_MIN });
+    });
+    REQUIRE(! moves.empty());
+    // The modifier is in the middle of the box.
+    double min_x = std::numeric_limits<double>::max(), max_x = std::numeric_limits<double>::lowest();
+    for (const Move &move : moves) {
+        min_x = std::min({ min_x, move.x0, move.x1 });
+        max_x = std::max({ max_x, move.x0, move.x1 });
+    }
+    std::pair<std::set<int>, std::set<int>> out;
+    for (const Move &move : moves) {
+        const double from_middle = std::abs(0.5 * (move.x0 + move.x1) - 0.5 * (min_x + max_x));
+        (from_middle < 0.5 * (modifier_max_x - modifier_min_x) ? out.first : out.second).insert(int(std::lround(move.speed)));
+    }
+    return out;
+}
+
+} // namespace
+
+// Regression: a modifier that changed only speeds got walls of its own, which cut the part in three islands.
+TEST_CASE("A speed modifier adds no walls and sets the speed of the walls inside it", "[Perimeters][Regression]")
+{
+    const std::string wall_generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    // A random seam splits the walls anywhere, not only at their corners.
+    const std::string seam_position  = GENERATE(as<std::string>{}, "aligned", "random");
+    // Shared walls are held by the region with the densest infill, here the part or the modifier.
+    const std::string infill         = GENERATE(as<std::string>{}, "15%", "40%");
+    CAPTURE(wall_generator, seam_position, infill);
+    Print plain, slowed;
+    Model plain_model, slowed_model;
+    slice_speed_modifier_box(plain, plain_model, { { "wall_generator", wall_generator }, { "seam_position", seam_position } }, {});
+    slice_speed_modifier_box(slowed, slowed_model, { { "wall_generator", wall_generator }, { "seam_position", seam_position } },
+                             { { "outer_wall_speed", "30" }, { "inner_wall_speed", "40" }, { "sparse_infill_density", infill } });
+
+    const auto [plain_count, plain_length]   = outer_walls(plain);
+    const auto [slowed_count, slowed_length] = outer_walls(slowed);
+    CHECK(plain_count == 1);
+    CHECK(slowed_count == plain_count);
+    CHECK_THAT(slowed_length, Catch::Matchers::WithinAbs(plain_length, 0.05));
+
+    const auto [outer_inside, outer_outside] = speeds_around_modifier(slowed, "Outer wall");
+    CHECK(outer_inside == std::set<int>{ 30 });
+    CHECK(outer_outside == std::set<int>{ 200 });
+    const auto [inner_inside, inner_outside] = speeds_around_modifier(slowed, "Inner wall");
+    CHECK(inner_inside == std::set<int>{ 40 });
+    CHECK(inner_outside == std::set<int>{ 300 });
+}
+
+TEST_CASE("Shared walls take the small perimeter speed of each region", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    slice_speed_modifier_box(print, model, { { "small_perimeter_threshold", "100" }, { "small_perimeter_speed", "50%" } },
+                             { { "outer_wall_speed", "30" } });
+    const auto [inside, outside] = speeds_around_modifier(print, "Outer wall");
+    CHECK(inside == std::set<int>{ 15 });
+    CHECK(outside == std::set<int>{ 100 });
+}
+
+TEST_CASE("Changing the speed of a modifier splits the shared walls again", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    // The infill density keeps the modifier a region of its own while the speeds are the same.
+    slice_speed_modifier_box(print, model, {}, { { "sparse_infill_density", "40%" } });
+    CHECK(speeds_around_modifier(print, "Outer wall").first == std::set<int>{ 200 });
+
+    DynamicPrintConfig config = print.full_print_config();
+    DynamicPrintConfig speed;
+    speed.set_deserialize_strict({ { "outer_wall_speed", "30" } });
+    model.objects.front()->volumes.back()->config.apply(speed);
+    print.apply(model, config);
+    print.process();
+    CHECK(outer_walls(print).first == 1);
+    const auto [inside, outside] = speeds_around_modifier(print, "Outer wall");
+    CHECK(inside == std::set<int>{ 30 });
+    CHECK(outside == std::set<int>{ 200 });
+}
+
+TEST_CASE("A modifier that changes how walls are generated keeps walls of its own", "[Perimeters]")
+{
+    // With precise outer walls the outer wall moves, and without gap fill other gaps are filled.
+    const std::string option = GENERATE(as<std::string>{}, "wall_loops", "precise_outer_wall", "gap_infill_speed");
+    CAPTURE(option);
+    Print print;
+    Model model;
+    if (option == "wall_loops")
+        slice_speed_modifier_box(print, model, {}, { { "outer_wall_speed", "30" }, { "wall_loops", 4 } });
+    else if (option == "precise_outer_wall")
+        slice_speed_modifier_box(print, model, { { "precise_outer_wall", 0 } }, { { "outer_wall_speed", "30" }, { "precise_outer_wall", 1 } });
+    else
+        slice_speed_modifier_box(print, model, {}, { { "gap_infill_speed", "0" } });
+    CHECK(outer_walls(print).first == 3);
+}
+
+TEST_CASE("An infill / wall overlap modifier adds no walls and changes the fill inside it only", "[Perimeters]")
+{
+    const std::string wall_generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    CAPTURE(wall_generator);
+    // The area to fill on the middle layer, inside and outside the modifier.
+    const auto fill_areas = [](const Print &print) {
+        const PrintObject &object = *print.objects().front();
+        const Layer       &layer  = *object.layers()[object.layers().size() / 2];
+        const BoundingBox  box    = get_extents(layer.lslices);
+        const ExPolygons   zone { ExPolygon(BoundingBox(Point(box.min.x() + scaled<coord_t>(modifier_min_x), box.min.y()),
+                                                        Point(box.min.x() + scaled<coord_t>(modifier_max_x), box.max.y())).polygon()) };
+        std::pair<double, double> out { 0., 0. };
+        for (const LayerRegion *region : layer.regions()) {
+            out.first  += area(intersection_ex(region->fill_expolygons, zone)) * SCALING_FACTOR * SCALING_FACTOR;
+            out.second += area(diff_ex(region->fill_expolygons, zone)) * SCALING_FACTOR * SCALING_FACTOR;
+        }
+        return out;
+    };
+    Print plain, overlapped;
+    Model plain_model, overlapped_model;
+    slice_speed_modifier_box(plain, plain_model, { { "wall_generator", wall_generator }, { "infill_wall_overlap", "15%" } }, {});
+    slice_speed_modifier_box(overlapped, overlapped_model, { { "wall_generator", wall_generator }, { "infill_wall_overlap", "15%" } },
+                             { { "infill_wall_overlap", "45%" } });
+    CHECK(outer_walls(overlapped).first == 1);
+    const auto [plain_inside, plain_outside] = fill_areas(plain);
+    const auto [inside, outside]             = fill_areas(overlapped);
+    CHECK(inside > plain_inside + 0.5);
+    CHECK_THAT(outside, Catch::Matchers::WithinAbs(plain_outside, 0.01));
 }

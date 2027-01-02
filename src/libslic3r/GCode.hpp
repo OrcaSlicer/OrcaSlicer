@@ -1072,6 +1072,20 @@ protected:
     void update_layer_related_config(int layer_id);
 
     double      calc_max_volumetric_speed(const double layer_height, const double line_width, const std::string co_str);
+    // While it lives, a path on a shared wall prints with the settings of the region it is in, see ExtrusionPath::region_id.
+    class PathRegionConfig
+    {
+    public:
+        PathRegionConfig(GCode &gcode, const ExtrusionPath &path);
+        ~PathRegionConfig();
+        PathRegionConfig(const PathRegionConfig &) = delete;
+        PathRegionConfig &operator=(const PathRegionConfig &) = delete;
+
+    private:
+        GCode                           &m_gcode;
+        // The settings of the region that holds the walls.
+        std::optional<PrintRegionConfig> m_holder_config;
+    };
     std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
     ExtrusionPaths belt_cut_at_band_edges(const ExtrusionPath &path, std::vector<std::vector<double>> &uncut_line_lengths) const;
     // _extrude() of a path that no code inside the layer interrupts.

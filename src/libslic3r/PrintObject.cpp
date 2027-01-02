@@ -1499,6 +1499,14 @@ bool PrintObject::invalidate_state_by_config_options(
     std::vector<PrintObjectStep> steps;
     bool invalidated = false;
     for (const t_config_option_key &opt_key : opt_keys) {
+        // Layer::make_perimeters() marks where the walls that regions share change their speed.
+        if (this->num_printing_regions() > 1 &&
+            (opt_key == "outer_wall_speed" || opt_key == "inner_wall_speed" || opt_key == "small_perimeter_speed" ||
+             opt_key == "bridge_speed" || opt_key == "overhang_1_4_speed" || opt_key == "overhang_2_4_speed" ||
+             opt_key == "overhang_3_4_speed" || opt_key == "overhang_4_4_speed" || opt_key == "overhang_totally_speed" ||
+             opt_key == "outer_wall_volumetric_flow" || opt_key == "inner_wall_volumetric_flow" ||
+             opt_key == "bridge_volumetric_flow"))
+            steps.emplace_back(posPerimeters);
         if (   opt_key == "brim_width"
             || opt_key == "leading_brim_length"
             || opt_key == "extra_brim_width"

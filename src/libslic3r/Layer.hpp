@@ -209,6 +209,8 @@ public:
 
     // Whether two regions can be printed in a continues perimeter
     static bool             is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b);
+    // Whether the walls of two regions can be generated as one, printing each part at the speeds of its region
+    static bool             can_share_walls(const Print& print, const PrintRegion& a, const PrintRegion& b);
     // Moves a strip of the regions supported next to a bridge of another region to the bridge to anchor on.
     void                    anchor_bridges_in_neighbours();
 
