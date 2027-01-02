@@ -135,8 +135,15 @@ public:
     int get_number_of_contours() const { return m_result ? m_result->cut_islands.size() : 0; }
     std::vector<Vec3d> point_per_contour() const;
 
+    // ---- Bounded cut: the cut area of the Cut gizmo ----
+    // A quad on the cutting plane, in world coordinates. Islands lying fully outside it are drawn disabled (they are
+    // not cut). An empty vector clears it. Returns whether any island crosses the quad's edge.
+    bool set_cut_area(const std::vector<Vec3d>& area_world);
+    // ---- end of bounded cut ----
+
 private:
     void recalculate_triangles();
+    bool apply_cut_area();
 
     Geometry::Transformation m_trafo;
     AnyPtr<const indexed_triangle_set> m_mesh;
@@ -159,6 +166,8 @@ private:
         Transform3d trafo; // this rotates the cut into world coords
     };
     std::optional<ClipResult> m_result;
+    std::vector<Vec3d> m_cut_area; // bounded cut, see set_cut_area()
+    bool m_cut_area_straddling = false;
     bool m_fill_cut = true;
     double m_contour_width = 0.;
 };

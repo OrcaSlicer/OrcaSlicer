@@ -6,6 +6,7 @@
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 
 #include "libslic3r/BrimEarsPoint.hpp"
+#include "libslic3r/CutBounded.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/enum_bitmask.hpp"
 
@@ -87,6 +88,10 @@ struct CutObjectArgs
     // The gizmo's defaults: the upper piece laid on its cut face, the lower one as cut.
     CutPlacement upper = CutPlacement::PlaceOnCut, lower = CutPlacement::AsCut;
     bool         to_parts = false; // Cut to parts: both pieces stay, as two parts of one object, with no placement
+    // Limit cut area, as the gizmo's check box of that name: cut only inside this rectangle of the plane. It is in the
+    // plane's own X/Y around `point`, in mm, the plane being turned from +Z to `normal` as cut_matrix() turns it.
+    // Faces fully outside it stay joined; a face crossing its edge refuses the cut. Not with to_parts.
+    std::optional<CutRect> area;
 };
 
 // What Perform cut builds for `args`: the pieces kept and placed, KeepPaint with the keep_painting preference, and

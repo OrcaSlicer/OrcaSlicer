@@ -249,6 +249,11 @@ public:
     int is_projection_inside_cut(const Vec3d& point_in) const;
     bool has_valid_contour() const;
 
+    // ---- Bounded cut: the Cut gizmo's cut area, a quad on the cutting plane in world coordinates ----
+    // Contours fully outside it are drawn disabled. An empty vector clears it. Returns whether any contour crosses
+    // the quad's edge, as far as the contours are known (they are made when the cut is first drawn).
+    bool set_cut_area(const std::vector<Vec3d>& area_world);
+
 
 protected:
     void on_update() override;
@@ -259,6 +264,7 @@ private:
     std::vector<std::pair<std::unique_ptr<MeshClipper>, Geometry::Transformation>> m_clippers;
     std::unique_ptr<ClippingPlane> m_clp;
     double m_clp_ratio = 0.;
+    std::vector<Vec3d> m_cut_area; // bounded cut, see set_cut_area()
     double m_active_inst_bb_radius = 0.;
     bool m_hide_clipped = true;
 };
